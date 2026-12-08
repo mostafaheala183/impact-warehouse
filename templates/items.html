@@ -98,15 +98,6 @@
                 <i class="bi bi-pencil-square"></i> تعديل
               </button>
 
-              {% if current_user.role in ('admin', 'storekeeper') %}
-              <!-- زر تعديل الرصيد المباشر -->
-              <button class="btn btn-sm btn-outline-warning text-dark py-0 px-2" title="تعديل الكمية مباشرة (زيادة أو إنقاص)"
-                      data-bs-toggle="modal" data-bs-target="#setQtyModal"
-                      onclick="openSetQty('{{ s.id }}', '{{ s.name }}', '{{ s.qty }}', '{{ s.unit }}')">
-                <i class="bi bi-hash"></i> الرصيد
-              </button>
-              {% endif %}
-
               {% if current_user.role == 'admin' %}
               <!-- زر الحذف النهائي (POST) -->
               <form method="POST" action="{{ url_for('items_delete', iid=s.id) }}" class="d-inline"
@@ -369,41 +360,6 @@
   </div>
 </div>
 
-<!-- ══ مودال: تعديل / زيادة / إنقاص الرصيد مباشرة ══ -->
-<div class="modal fade" id="setQtyModal" tabindex="-1">
-  <div class="modal-dialog">
-    <form method="POST" action="{{ url_for('items_set_qty') }}" class="modal-content">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
-      <input type="hidden" name="item_id" id="setQtyItemId"/>
-      <div class="modal-header bg-warning text-dark">
-        <h5 class="modal-title fw-bold"><i class="bi bi-hash me-2"></i>تعديل رصيد: <span id="setQtyItemName"></span></h5>
-        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
-      </div>
-      <div class="modal-body">
-        <div class="alert alert-info py-2 small mb-3">
-          يمكنك هنا تعديل رصيد الصنف في المستودع الرئيسي فوراً (زيادة، إنقاص، أو تصفير الرصيد).
-        </div>
-        <div class="mb-3">
-          <label class="form-label fw-bold">الرصيد الحالي:</label>
-          <div class="fs-5 fw-bold text-muted"><span id="setQtyOld"></span> <span id="setQtyUnit"></span></div>
-        </div>
-        <div class="mb-3">
-          <label class="form-label fw-bold text-primary">الرصيد الجديد المطلوب اعتماده:</label>
-          <input type="number" step="any" min="0" name="new_qty" id="setQtyNew" class="form-control form-control-lg fw-bold" required/>
-        </div>
-        <div class="mb-0">
-          <label class="form-label fw-bold">سبب التعديل / ملاحظة:</label>
-          <input type="text" name="note" class="form-control" placeholder="مثال: إضافة كمية واردة، تسوية رصيد، إلغاء عهدة..."/>
-        </div>
-      </div>
-      <div class="modal-footer">
-        <button class="btn btn-secondary" data-bs-dismiss="modal">إلغاء</button>
-        <button type="submit" class="btn btn-warning fw-bold">اعتماد الرصيد الجديد</button>
-      </div>
-    </form>
-  </div>
-</div>
-
 <script>
 function openItemEdit(id, code, name, unit, cost, category, minAlert, shelfLoc, cementArea) {
   document.getElementById('editItemPageId').value = id;
@@ -416,14 +372,6 @@ function openItemEdit(id, code, name, unit, cost, category, minAlert, shelfLoc, 
   document.getElementById('editItemPageAlert').value = minAlert;
   document.getElementById('editItemPageShelf').value = shelfLoc || '';
   document.getElementById('editItemPageArea').value = cementArea || 'عام لكل الخطوط';
-}
-
-function openSetQty(id, name, qty, unit) {
-  document.getElementById('setQtyItemId').value = id;
-  document.getElementById('setQtyItemName').textContent = name;
-  document.getElementById('setQtyOld').textContent = qty;
-  document.getElementById('setQtyUnit').textContent = unit;
-  document.getElementById('setQtyNew').value = qty;
 }
 
 function generateCementCode() {

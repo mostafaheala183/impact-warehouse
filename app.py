@@ -697,20 +697,6 @@ def items_delete(iid):
     return redirect(url_for("items_page"))
 
 
-@app.route("/items/set-qty", methods=["POST"])
-@login_required(roles=["admin", "storekeeper"])
-def items_set_qty():
-    item_id = int(request.form.get("item_id"))
-    new_qty = float(request.form.get("new_qty", 0))
-    note = request.form.get("note", "تعديل رصيد مباشر")
-    try:
-        db.set_main_stock_qty(item_id, new_qty, note, user_id=session.get("user_id"), reason=note)
-        flash(f"✅ تم تعديل رصيد الصنف بنجاح إلى: {new_qty}", "success")
-    except Exception as e:
-        flash(f"خطأ أثناء تعديل الرصيد: {e}", "danger")
-    return redirect(url_for("items_page"))
-
-
 @app.route("/warehouse/delete/<int:wid>", methods=["POST"])
 @login_required(roles=["admin"])
 def warehouse_delete(wid):

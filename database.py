@@ -348,10 +348,28 @@ def delete_warehouse(wid):
 
 
 VALID_WAREHOUSE_STATUSES = ("OPEN", "CLOSING", "CLOSED")
+ALLOWED_STATUS_TRANSITIONS = {
+    "OPEN": ("CLOSING",),
+    "CLOSING": ("CLOSED",),
+    "CLOSED": (),
+}
+
+
+def _check_warehouse_writable(cur, wid: int, allow_closing: bool = True):
+    """التحقق الإلزامي من حالة المستودع قبل كتابة أي حركة بدون استثناء"""
+    wh = cur.execute("SELECT id, is_main, status FROM warehouses WHERE id=?", (wid,)).fetchone()
+    if not wh:
+        return {"ok": False, "msg": f"المستودع #{wid} غير موجود."}
+    status = wh["status"] or "OPEN"
+    if status == "CLOSED":
+        return {"ok": False, "msg": "المستودع مقفول نهائياً (CLOSED) وممنوع كتابة أو إلغاء أي حركة عليه."}
+    if not allow_closing and status == "CLOSING":
+        return {"ok": False, "msg": "المستودع في حالة جاري الإقفال (CLOSING) ولا يسمح بهذه العملية."}
+    return {"ok": True, "warehouse": wh}
 
 
 def set_warehouse_status(wid: int, new_status: str, user_id=None) -> dict:
-    """إدارة دورة حياة مخزن العمرة: OPEN -> CLOSING -> CLOSED"""
+    """إدارة دورة حياة مخزن العمرة بصرامة: OPEN -> CLOSING -> CLOSED فقط (CLOSED نهائي)"""
     if wid == 1:
         return {"ok": False, "msg": "لا يمكن تغيير حالة المستودع الرئيسي (IMPACT HQ)."}
     new_status = (new_status or "").upper()
@@ -366,9 +384,13 @@ def set_warehouse_status(wid: int, new_status: str, user_id=None) -> dict:
         return {"ok": False, "msg": "المستودع الفرعي غير موجود."}
 
     current = wh["status"] or "OPEN"
-    if current == "CLOSED":
+    allowed_next = ALLOWED_STATUS_TRANSITIONS.get(current, ())
+    if new_status not in allowed_next:
         con.close()
-        return {"ok": False, "msg": "هذا المستودع مقفول نهائياً (CLOSED) ولا يمكن تعديل حالته."}
+        return {
+            "ok": False,
+            "msg": f"انتقال الحالة غير مسموح: من {current} إلى {new_status}. الانتقالات المسموحة فقط: OPEN -> CLOSING -> CLOSED."
+        }
 
     if new_status == "CLOSED":
         cur.execute(
@@ -553,41 +575,15 @@ def rebuild_stock(con=None):
 
 # ─── المخزون والجرد والتسويات ───────────────────────────────────────────────
 
-def set_main_stock_qty(item_id, new_qty, note="تعديل مباشر للرصيد", user_id=None, reason=""):
-    """تعديل كمية الصنف في المستودع الرئيسي مباشرة عبر حركة ADJUSTMENT مسجلة في السجل"""
-    con = get_db()
-    cur = con.cursor()
-    cur.execute("SELECT qty FROM stock WHERE warehouse_id=1 AND item_id=?", (item_id,))
-    row = cur.fetchone()
-    old_qty = row[0] if row else 0.0
-    diff = float(new_qty) - float(old_qty)
-
-    cur.execute("SELECT unit_cost FROM items WHERE id=?", (item_id,))
-    item_row = cur.fetchone()
-    cost = item_row[0] if item_row else 0.0
-
-    reason_text = (reason or note or "تعديل مباشر للرصيد").strip()
-    doc_no = _generate_doc_no("ADJ")
-    direction = "IN" if diff >= 0 else "OUT"
-
-    cur.execute(
-        "INSERT INTO movements (warehouse_id, item_id, type, direction, doc_no, qty, cost, unit_cost, date, note, reason, user_id) "
-        "VALUES (1,'ADJUSTMENT',?,?,?,?,?,?,?,?,?,?)",
-        (direction, doc_no, diff, diff * cost, cost, cairo_now_iso(),
-         f"{reason_text} (الرصيد السابق: {old_qty:.2f} ⬅️ الجديد: {new_qty:.2f})",
-         reason_text, user_id)
-    )
-    _sync_stock_pair(cur, 1, item_id)
-    con.commit()
-    con.close()
-    return True
-
-
 def add_to_main_stock(item_id, qty, ref_no="", user_id=None, reason="استلام في المستودع الرئيسي"):
     con = get_db()
     cur = con.cursor()
+    chk = _check_warehouse_writable(cur, 1, allow_closing=False)
+    if not chk["ok"]:
+        con.close()
+        raise ValueError(chk["msg"])
     doc_no = _generate_doc_no("REC")
-    reason_text = (reason or "استلام في المستودع الرئيسي").strip()
+    reason_text = (reason or "").strip() or "استلام في المستودع الرئيسي"
     cur.execute(
         "INSERT INTO movements (warehouse_id, item_id, type, direction, doc_no, qty, cost, unit_cost, date, note, reason, ref_no, user_id) "
         "SELECT 1, ?, 'RECEIVED', 'IN', ?, ?, ?*unit_cost, unit_cost, ?, ?, ?, ?, ? "
@@ -723,13 +719,14 @@ def transfer(site_wid: int, item_id: int, qty: float, unit_cost: float, note="",
     con = get_db()
     cur = con.cursor()
 
-    wh = cur.execute("SELECT status FROM warehouses WHERE id=?", (site_wid,)).fetchone()
-    if not wh:
+    chk_src = _check_warehouse_writable(cur, 1, allow_closing=False)
+    if not chk_src["ok"]:
         con.close()
-        return {"ok": False, "msg": "المستودع الهدف غير موجود."}
-    if wh["status"] in ("CLOSING", "CLOSED"):
+        return chk_src
+    chk_dst = _check_warehouse_writable(cur, site_wid, allow_closing=False)
+    if not chk_dst["ok"]:
         con.close()
-        return {"ok": False, "msg": f"المستودع في حالة ({wh['status']}) ولا يمكن تحويل عِدد جديدة إليه."}
+        return chk_dst
 
     cur.execute("SELECT qty FROM stock WHERE warehouse_id=1 AND item_id=?", (item_id,))
     row = cur.fetchone()
@@ -786,13 +783,15 @@ def record_movement(warehouse_id: int, item_id: int, mtype: str,
     con = get_db()
     cur = con.cursor()
 
-    wh = cur.execute("SELECT status FROM warehouses WHERE id=?", (warehouse_id,)).fetchone()
-    if not wh:
+    chk = _check_warehouse_writable(cur, warehouse_id, allow_closing=True)
+    if not chk["ok"]:
         con.close()
-        return {"ok": False, "msg": "المستودع غير موجود."}
-    if wh["status"] == "CLOSED":
-        con.close()
-        return {"ok": False, "msg": "هذا المستودع مقفول (CLOSED) ولا يمكن تسجيل حركات جديدة عليه."}
+        return chk
+    if mtype == 'RETURNED':
+        chk_main = _check_warehouse_writable(cur, 1, allow_closing=True)
+        if not chk_main["ok"]:
+            con.close()
+            return chk_main
 
     cur.execute("SELECT qty FROM stock WHERE warehouse_id=? AND item_id=?", (warehouse_id, item_id))
     row = cur.fetchone()
@@ -864,12 +863,20 @@ def void_movement(mid: int, reason: str, user_id=None) -> dict:
             (mov["doc_no"],)
         ).fetchall()
         for p in paired:
+            chk = _check_warehouse_writable(cur, p["warehouse_id"], allow_closing=True)
+            if not chk["ok"]:
+                con.close()
+                return chk
             affected_pairs.add((p["warehouse_id"], p["item_id"]))
         cur.execute(
             "UPDATE movements SET is_void=1, void_reason=?, voided_by=?, voided_at=? WHERE doc_no=? AND is_void=0",
             (reason_clean, user_id, now_iso, mov["doc_no"])
         )
     else:
+        chk = _check_warehouse_writable(cur, mov["warehouse_id"], allow_closing=True)
+        if not chk["ok"]:
+            con.close()
+            return chk
         affected_pairs.add((mov["warehouse_id"], mov["item_id"]))
         cur.execute(
             "UPDATE movements SET is_void=1, void_reason=?, voided_by=?, voided_at=? WHERE id=?",

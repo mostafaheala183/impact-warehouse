@@ -374,6 +374,38 @@ class ImpactWMSTestCase(unittest.TestCase):
         self.assertEqual(rep2["reconciliation"]["diff_qty"], 2.0)
         self.assertEqual(rep2["reconciliation"]["diff_egp"], 2000.0)
 
+    # ── 3.5.5 دورة حياة CLOSED صارمة + منع أي حركة على CLOSED + إزالة /items/set-qty ──
+    def test_item5_strict_closed_lifecycle_and_no_set_qty(self):
+        self.db.add_item("CLS-001", "بنس لحام", "قطعة", 300.0, "WLD", 2, "A-1", "عام")
+        self.db.add_to_main_stock(1, 20, "PO-1", user_id=1)
+        wid = self.db.create_site_warehouse("مصنع العامرية", "2026-12-01")
+        tr = self.db.transfer(wid, 1, 5, 300.0, user_id=1, reason="تجهيز")
+        self.assertTrue(tr["ok"])
+
+        # ممنوع القفز مباشرة من OPEN إلى CLOSED
+        self.assertFalse(self.db.set_warehouse_status(wid, "CLOSED", user_id=1)["ok"])
+
+        # مسموح OPEN -> CLOSING
+        self.assertTrue(self.db.set_warehouse_status(wid, "CLOSING", user_id=1)["ok"])
+        # ممنوع الرجوع من CLOSING إلى OPEN
+        self.assertFalse(self.db.set_warehouse_status(wid, "OPEN", user_id=1)["ok"])
+
+        # مسموح CLOSING -> CLOSED (نهائي)
+        self.assertTrue(self.db.set_warehouse_status(wid, "CLOSED", user_id=1)["ok"])
+        self.assertFalse(self.db.set_warehouse_status(wid, "OPEN", user_id=1)["ok"])
+        self.assertFalse(self.db.set_warehouse_status(wid, "CLOSING", user_id=1)["ok"])
+
+        # كل دوال الحركة (transfer, record_movement, adjust_stock, void_movement) ترفض CLOSED
+        self.assertFalse(self.db.transfer(wid, 1, 1, 300.0, user_id=1, reason="محاولة")["ok"])
+        self.assertFalse(self.db.record_movement(wid, 1, "CONSUMED", 1, 300.0, user_id=1, reason="محاولة")["ok"])
+        self.assertFalse(self.db.adjust_stock(wid, 1, 4, reason="محاولة", user_id=1)["ok"])
+        self.assertFalse(self.db.void_movement(tr["movement_id"], "محاولة إلغاء بعد الإقفال", user_id=1)["ok"])
+
+        # /items/set-qty تمت إزالته تماماً (404)
+        tok = self._login_as("admin", username="admin", user_id=1)
+        r = self.client.post("/items/set-qty", data={"csrf_token": tok, "item_id": 1, "new_qty": 100})
+        self.assertEqual(r.status_code, 404)
+
 
 if __name__ == "__main__":
     unittest.main()
