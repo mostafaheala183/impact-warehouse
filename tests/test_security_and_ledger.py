@@ -1140,6 +1140,45 @@ class ImpactWMSTestCase(unittest.TestCase):
         self.assertEqual(r50.status_code, 429)
         self.assertIn("50 محاولة", r50.data.decode("utf-8"))
 
+    # ── دفعة تصليح قبل المرحلة 5 (4): صلاحيات فواتير الشراء ومنع الاستلام بسعر صفر ──
+    def test_fix_item4_purchase_invoice_roles_and_zero_price_receive_block(self):
+        self.db.add_item("PRB-001", "صاروخ صلاحيات", "قطعة", 100.0, "TLS", 2, "A-1", "عام")
+        sup_id = self.db.add_supplier("SUP-RB1", "مورد صلاحيات")
+        wa = self.db.create_site_warehouse("موقع صلاحيات أ", "2026-12-01")
+
+        self.db.add_user("sk_inv", "StrongPass!Inv", "أمين استلام", "storekeeper", must_change_password=0, assigned_warehouse_id=wa)
+        sk = self.db.authenticate_user("sk_inv", "StrongPass!Inv")
+
+        # 1) أمين المخزن يحاول يعمل فاتورة أو يفتح /purchase-invoices/new -> 403، ولا يرى زرار الإنشاء
+        tok_sk = self._login_as("storekeeper", username="sk_inv", user_id=sk["id"])
+        self.assertEqual(self.client.get("/purchase-invoices/new").status_code, 403)
+        self.assertEqual(self.client.post("/purchase-invoices/add", data={
+            "csrf_token": tok_sk, "supplier_invoice_no": "BAD-1", "supplier_id": sup_id,
+            "warehouse_id": wa, "invoice_date": "2026-12-05", "item_id[]": ["1"], "qty[]": ["5"], "unit_cost[]": ["0"]
+        }).status_code, 403)
+        self.assertNotIn("إنشاء فاتورة شراء جديدة", self.client.get("/purchase-invoices").data.decode("utf-8"))
+
+        # 2) فاتورة أسعارها صفر: الاستلام يرجع 400 ولا تُكتب أي حركة في movements
+        pid_zero = self.db.create_purchase_invoice("ZERO-1", sup_id, wa, "2026-12-05", [{"item_id": 1, "qty": 4, "unit_cost": 0.0}], created_by=2)
+        r_zero = self.client.post(f"/purchase-invoices/{pid_zero}/receive", data={"csrf_token": tok_sk})
+        self.assertEqual(r_zero.status_code, 400)
+        self.assertEqual(self.db.get_purchase_invoice(pid_zero)["status"], "draft")
+        con = self.db.get_db()
+        self.assertEqual(con.execute("SELECT COUNT(*) FROM movements WHERE warehouse_id=?", (wa,)).fetchone()[0], 0)
+        con.close()
+
+        # 3) فاتورة فيها سعر > 0: أمين المخزن يشوف الكميات بدون أي سعر في الصفحة ويستلمها عادي
+        pid_ok = self.db.create_purchase_invoice("OK-1", sup_id, wa, "2026-12-05", [{"item_id": 1, "qty": 7, "unit_cost": 888.88}], created_by=2)
+        r_det = self.client.get(f"/purchase-invoices/{pid_ok}")
+        self.assertEqual(r_det.status_code, 200)
+        det_html = r_det.data.decode("utf-8")
+        self.assertIn("7.00", det_html)
+        self.assertNotIn("888.88", det_html)
+
+        r_rec = self.client.post(f"/purchase-invoices/{pid_ok}/receive", data={"csrf_token": tok_sk})
+        self.assertEqual(r_rec.status_code, 302)
+        self.assertEqual(self.db.get_purchase_invoice(pid_ok)["status"], "received")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -2077,6 +2077,15 @@ def receive_purchase_invoice(pid, user_id=None) -> dict:
         con.close()
         return {"ok": False, "msg": "الفاتورة لا تحتوي على أي سطور للاستلام."}
 
+    # فحص إلزامي في السيرفر: ممنوع الاستلام لو أي سطر سعره صفر أو ناقص
+    for ln in lines:
+        if ln["unit_cost"] is None or float(ln["unit_cost"]) <= 0:
+            con.close()
+            return {
+                "ok": False,
+                "msg": "لا يمكن استلام الفاتورة لأن السعر لازم يتحدد الأول (يجب أن يكون سعر الوحدة أكبر من صفر لكل السطور)."
+            }
+
     doc_no = _generate_doc_no("PINV")
     movement_ids = []
     try:

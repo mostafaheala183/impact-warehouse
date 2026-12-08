@@ -24,11 +24,13 @@
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
         <button type="submit" class="btn btn-sm btn-success fw-bold"><i class="bi bi-box-arrow-in-down me-1"></i>استلام الفاتورة</button>
       </form>
+      {% if current_user.role in ('admin', 'manager', 'accounts') %}
       <form method="POST" action="{{ url_for('purchase_invoice_cancel', pid=inv.id) }}" class="d-inline"
             onsubmit="return confirm('إلغاء هذه الفاتورة المسودة؟')">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
         <button type="submit" class="btn btn-sm btn-outline-danger">إلغاء المسودة</button>
       </form>
+      {% endif %}
       {% endif %}
     </div>
   </div>

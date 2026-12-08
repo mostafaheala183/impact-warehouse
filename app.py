@@ -1197,7 +1197,16 @@ def suppliers_toggle(sid):
 # فواتير الشراء (المرحلة 4)
 # ═══════════════════════════════════════════════════════════════════════════════
 
+PURCHASE_MANAGE_ROLES = ("admin", "manager", "accounts")
+
+
+def _require_purchase_manager():
+    if session.get("role") not in PURCHASE_MANAGE_ROLES:
+        abort(403, description="إنشاء وتعديل فواتير الشراء وتحديد الأسعار مسموح فقط للأدمن أو المدير أو الحسابات.")
+
+
 def _parse_invoice_lines_from_form():
+    _require_purchase_manager()
     item_ids = request.form.getlist("item_id[]") or request.form.getlist("item_id")
     qtys = request.form.getlist("qty[]") or request.form.getlist("qty")
     costs = request.form.getlist("unit_cost[]") or request.form.getlist("unit_cost")
@@ -1208,15 +1217,16 @@ def _parse_invoice_lines_from_form():
             continue
         iid = int(raw_iid)
         qty = float(qtys[idx]) if idx < len(qtys) and str(qtys[idx]).strip() else 0.0
-        if can_edit_prices():
-            uc = float(costs[idx]) if idx < len(costs) and str(costs[idx]).strip() else 0.0
-        else:
-            raw_c = costs[idx] if idx < len(costs) else ""
-            if str(raw_c).strip() and float(raw_c) != 0:
-                abort(403, description="غير مسموح بتحديد أسعار الشراء إلا للأدمن أو الحسابات.")
-            uc = 0.0
+        uc = float(costs[idx]) if idx < len(costs) and str(costs[idx]).strip() else 0.0
         lines.append({"item_id": iid, "qty": qty, "unit_cost": uc})
     return lines
+
+
+@app.route("/purchase-invoices/new")
+@login_required()
+def purchase_invoices_new():
+    _require_purchase_manager()
+    return redirect(url_for("purchase_invoices_page"))
 
 
 @app.route("/purchase-invoices")
@@ -1247,8 +1257,9 @@ def purchase_invoices_page():
 
 
 @app.route("/purchase-invoices/add", methods=["POST"])
-@login_required(roles=["admin", "manager", "accounts", "storekeeper"])
+@login_required()
 def purchase_invoices_add():
+    _require_purchase_manager()
     warehouse_id = int(request.form.get("warehouse_id"))
     require_warehouse_access(warehouse_id)
     lines = _parse_invoice_lines_from_form()
@@ -1296,8 +1307,9 @@ def purchase_invoice_detail(pid):
 
 
 @app.route("/purchase-invoices/<int:pid>/edit", methods=["POST"])
-@login_required(roles=["admin", "manager", "accounts", "storekeeper"])
+@login_required()
 def purchase_invoice_edit(pid):
+    _require_purchase_manager()
     inv = db.get_purchase_invoice(pid)
     if not inv:
         abort(404, description="فاتورة الشراء غير موجودة.")
@@ -1340,8 +1352,9 @@ def purchase_invoice_receive(pid):
 
 
 @app.route("/purchase-invoices/<int:pid>/cancel", methods=["POST"])
-@login_required(roles=["admin", "manager", "accounts", "storekeeper"])
+@login_required()
 def purchase_invoice_cancel(pid):
+    _require_purchase_manager()
     inv = db.get_purchase_invoice(pid)
     if not inv:
         abort(404, description="فاتورة الشراء غير موجودة.")
