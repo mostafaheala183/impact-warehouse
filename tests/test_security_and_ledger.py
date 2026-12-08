@@ -235,6 +235,53 @@ class ImpactWMSTestCase(unittest.TestCase):
         self.assertEqual(self.client.get("/reports/loss").status_code, 200)
         self.assertEqual(self.client.get(f"/factory/{wid}/closing-report").status_code, 200)
 
+    # ── 3.5.1 backfill للحركات القديمة + idempotency + rebuild_stock ────────
+    def test_item1_legacy_backfill_and_rebuild(self):
+        import migrate_legacy_ledger as mig
+
+        self.db.add_item("LEG-001", "صاروخ قديم", "قطعة", 500.0, "TLS", 2, "A-1", "عام")
+        wid = self.db.create_site_warehouse("مصنع قديم", "2026-01-01")
+
+        # محاكاة بيانات قديمة قبل القيد المزدوج: استلام 100، تحويل 30 (طرف واحد)، إرجاع 10 (طرف واحد)
+        con = self.db.get_db()
+        con.execute(
+            "INSERT INTO movements (warehouse_id, item_id, type, direction, doc_no, qty, cost, unit_cost, date, note) "
+            "VALUES (1, 1, 'RECEIVED', 'IN', '', 100, 50000, 500, '2026-01-01T10:00:00+02:00', 'استلام قديم')"
+        )
+        con.execute(
+            "INSERT INTO movements (warehouse_id, item_id, type, direction, doc_no, qty, cost, unit_cost, date, note) "
+            "VALUES (?, 1, 'TRANSFERRED', 'IN', '', 30, 15000, 500, '2026-01-02T10:00:00+02:00', 'تحويل قديم')",
+            (wid,)
+        )
+        con.execute(
+            "INSERT INTO movements (warehouse_id, item_id, type, direction, doc_no, qty, cost, unit_cost, date, note) "
+            "VALUES (?, 1, 'RETURNED', 'OUT', '', 10, 5000, 500, '2026-01-03T10:00:00+02:00', 'إرجاع قديم')",
+            (wid,)
+        )
+        con.commit()
+        con.close()
+
+        # تشغيل أول: يولّد سطري TRANSFER_OUT و RETURN_IN مع is_backfill=1
+        res1 = mig.migrate_legacy_ledger(create_backup=False)
+        self.assertEqual(res1["created_transfer_out"], 1)
+        self.assertEqual(res1["created_return_in"], 1)
+
+        # تشغيل ثاني (idempotent): لا يولّد أي سطور مكررة
+        res2 = mig.migrate_legacy_ledger(create_backup=False)
+        self.assertEqual(res2["created_transfer_out"], 0)
+        self.assertEqual(res2["created_return_in"], 0)
+
+        # تشغيل rebuild_stock اليدوي: الرئيسي = 80 والفرعي = 20
+        rebuilt = self.db.rebuild_stock()
+        after_by_id = {w["id"]: w["total_qty"] for w in rebuilt["after"]}
+        self.assertEqual(after_by_id[1], 80.0)
+        self.assertEqual(after_by_id[wid], 20.0)
+
+        con = self.db.get_db()
+        bf_count = con.execute("SELECT COUNT(*) FROM movements WHERE is_backfill=1").fetchone()[0]
+        con.close()
+        self.assertEqual(bf_count, 2)
+
 
 if __name__ == "__main__":
     unittest.main()

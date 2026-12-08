@@ -110,6 +110,7 @@ def init_db():
             void_reason  TEXT    NOT NULL DEFAULT '',
             voided_by    INTEGER,
             voided_at    TEXT,
+            is_backfill  INTEGER NOT NULL DEFAULT 0,
             FOREIGN KEY (warehouse_id) REFERENCES warehouses(id),
             FOREIGN KEY (item_id)      REFERENCES items(id),
             FOREIGN KEY (user_id)      REFERENCES users(id)
@@ -147,6 +148,7 @@ def init_db():
         ("movements", "void_reason", "TEXT NOT NULL DEFAULT ''"),
         ("movements", "voided_by", "INTEGER"),
         ("movements", "voided_at", "TEXT"),
+        ("movements", "is_backfill", "INTEGER NOT NULL DEFAULT 0"),
     ]
     for tbl, col, definition in migrations:
         try:
@@ -448,12 +450,31 @@ def _sync_stock_pair(cur, warehouse_id, item_id):
     return total
 
 
+def get_warehouse_stock_totals(con=None):
+    """إرجاع مجموع الكميات الحالية لكل مخزن في جدول stock (للمقارنة قبل وبعد rebuild_stock)"""
+    own_con = con is None
+    if own_con:
+        con = get_db()
+    rows = con.execute("""
+        SELECT w.id, w.name, COALESCE(SUM(s.qty), 0) AS total_qty
+        FROM warehouses w
+        LEFT JOIN stock s ON s.warehouse_id = w.id
+        GROUP BY w.id
+        ORDER BY w.id
+    """).fetchall()
+    if own_con:
+        con.close()
+    return [dict(r) for r in rows]
+
+
 def rebuild_stock(con=None):
-    """إعادة بناء جدول stock بالكامل من جدول movements غير الملغاة"""
+    """إعادة بناء جدول stock بالكامل من جدول movements غير الملغاة مع تسجيل الأرصدة قبل وبعد"""
     own_con = con is None
     if own_con:
         con = get_db()
     cur = con.cursor()
+    before = get_warehouse_stock_totals(con)
+
     rows = cur.execute(
         "SELECT warehouse_id, item_id, type, direction, qty FROM movements WHERE is_void=0 ORDER BY id"
     ).fetchall()
@@ -470,10 +491,16 @@ def rebuild_stock(con=None):
             (wid, iid, round(qty, 6))
         )
 
+    after = get_warehouse_stock_totals(con)
     if own_con:
         con.commit()
         con.close()
-    return {"rows_written": len(balances), "movements_processed": len(rows)}
+    return {
+        "rows_written": len(balances),
+        "movements_processed": len(rows),
+        "before": before,
+        "after": after,
+    }
 
 
 # ─── المخزون والجرد والتسويات ───────────────────────────────────────────────
