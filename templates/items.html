@@ -28,9 +28,11 @@
   <button class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#addItemModal">
     <i class="bi bi-plus-lg me-1"></i>إضافة صنف جديد
   </button>
+  {% if can_access_warehouse(1) %}
   <button class="btn btn-success" data-bs-toggle="modal" data-bs-target="#receiveModal">
     <i class="bi bi-box-arrow-in-down me-1"></i>استلام بضاعة في المستودع الرئيسي
   </button>
+  {% endif %}
 </div>
 
 <div class="card border-0 shadow-sm">
@@ -267,6 +269,7 @@
 </div>
 
 <!-- ══ مودال: استلام بضاعة ══ -->
+{% if can_access_warehouse(1) %}
 <div class="modal fade" id="receiveModal" tabindex="-1">
   <div class="modal-dialog">
     <form method="POST" action="{{ url_for('receive_stock') }}" class="modal-content">
@@ -309,6 +312,7 @@
     </form>
   </div>
 </div>
+{% endif %}
 
 <!-- ══ مودال: تعديل الصنف الشامل ══ -->
 <div class="modal fade" id="editItemPageModal" tabindex="-1">

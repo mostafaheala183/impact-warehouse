@@ -116,6 +116,54 @@ def can_edit_prices(role=None):
     return r in PRICE_EDIT_ROLES
 
 
+def _get_session_user():
+    uid = session.get("user_id")
+    if not uid:
+        return None
+    u = db.get_user_by_id(uid)
+    if u:
+        return u
+    return {
+        "id": uid,
+        "username": session.get("username"),
+        "full_name": session.get("full_name"),
+        "role": session.get("role"),
+        "assigned_warehouse_id": None,
+    }
+
+
+def can_access_warehouse(wid, user=None):
+    """
+    دالة صلاحية موحدة للوصول للمخازن:
+    - أمين المخزن ممنوع من المستودع الرئيسي (wid=1 / is_main=1) نهائياً.
+    - إذا كان لأمين المخزن مخزن معيّن (assigned_warehouse_id) يُسمح له به فقط.
+    - إذا كان التعيين فارغاً (None) يُسمح له بالمواقع الفرعية كلها (وليس الرئيسي).
+    - باقي الأدوار (admin/manager/accounts) مسموح لها بكل المخازن.
+    """
+    if wid is None:
+        return False
+    wh = db.get_warehouse(int(wid))
+    if not wh:
+        return False
+    u = user if user is not None else _get_session_user()
+    if not u:
+        return False
+    if u.get("role") == "storekeeper":
+        if wh["is_main"] or int(wid) == 1:
+            return False
+        assigned = u.get("assigned_warehouse_id")
+        if assigned is not None:
+            return int(assigned) == int(wid)
+        return True
+    return True
+
+
+def require_warehouse_access(wid):
+    if not can_access_warehouse(wid):
+        abort(403, description="غير مصرح لك بالوصول أو تنفيذ عمليات على هذا المخزن.")
+    return db.get_warehouse(int(wid))
+
+
 def strip_prices(data):
     """إزالة أي حقول أسعار أو قيم مالية قبل إرسالها للقالب عند عدم امتلاك صلاحية الأسعار"""
     if isinstance(data, list):
@@ -177,7 +225,9 @@ def inject_global_data():
         }
         view_prices = can_view_prices()
         edit_prices = can_edit_prices()
-        sidebar_wh = db.get_warehouses("SITE")
+        all_sites = db.get_warehouses("SITE")
+        u_obj = _get_session_user()
+        sidebar_wh = [w for w in all_sites if can_access_warehouse(w["id"], user=u_obj)]
         raw_alerts = db.get_low_stock_alerts()
         alerts = raw_alerts if view_prices else strip_prices(raw_alerts)
 
@@ -188,6 +238,7 @@ def inject_global_data():
         "low_stock_alerts": alerts,
         "can_view_prices": view_prices,
         "can_edit_prices": edit_prices,
+        "can_access_warehouse": can_access_warehouse,
         "csrf_token": generate_csrf_token,
     }
 
@@ -408,44 +459,22 @@ def print_executive_report():
 # 3. شاشة مسؤول المخزن (الجرد الشامل، التعديلات، الاستلام والتسويات)
 # ═══════════════════════════════════════════════════════════════════════════════
 
-def _validate_storekeeper_warehouse(wid: int):
-    """التحقق من أن المستودع فرعي ومسموح به لأمين المخزن (المستودع الرئيسي ممنوع تماماً)"""
-    wh = db.get_warehouse(wid)
-    if not wh or wh["is_main"] or wid == 1:
-        abort(403, description="غير مسموح لأمين المخزن بالوصول إلى المستودع الرئيسي أو تسويته.")
-    if session.get("role") == "storekeeper":
-        user = db.get_user_by_id(session.get("user_id"))
-        assigned = user.get("assigned_warehouse_id") if user else None
-        if assigned is not None and int(assigned) != int(wid):
-            abort(403, description="هذا المخزن غير مصرح لك بالعمل عليه. يمكنك الوصول لمخزنك المعيّن فقط.")
-    return wh
-
-
 @app.route("/storekeeper")
 @login_required(roles=["admin", "storekeeper"])
 def storekeeper_dashboard():
-    site_warehouses = db.get_warehouses("SITE")
-    user = db.get_user_by_id(session.get("user_id"))
-    assigned_wid = user.get("assigned_warehouse_id") if user else None
+    u_obj = _get_session_user()
+    site_warehouses = [w for w in db.get_warehouses("SITE") if can_access_warehouse(w["id"], user=u_obj)]
 
     wid_arg = request.args.get("wid", "").strip()
     if wid_arg:
         if not wid_arg.isdigit():
             abort(400, description="معرف المستودع غير صالح.")
         wid = int(wid_arg)
-        selected_wh = _validate_storekeeper_warehouse(wid)
+        selected_wh = require_warehouse_access(wid)
+        if selected_wh["is_main"] or wid == 1:
+            abort(403, description="شاشة الجرد مخصصة للمخازن الفرعية فقط.")
     else:
-        if session.get("role") == "storekeeper" and assigned_wid:
-            selected_wh = _validate_storekeeper_warehouse(int(assigned_wid))
-        elif site_warehouses:
-            selected_wh = site_warehouses[0]
-        else:
-            selected_wh = None
-
-    if session.get("role") == "storekeeper" and assigned_wid:
-        allowed_warehouses = [w for w in site_warehouses if w["id"] == int(assigned_wid)]
-    else:
-        allowed_warehouses = site_warehouses
+        selected_wh = site_warehouses[0] if site_warehouses else None
 
     stock = [dict(r) for r in db.get_stock(selected_wh["id"])] if selected_wh else []
     items = [dict(r) for r in db.get_items()]
@@ -460,7 +489,7 @@ def storekeeper_dashboard():
         "storekeeper.html",
         selected_wh=selected_wh,
         stock=stock,
-        warehouses=allowed_warehouses,
+        warehouses=site_warehouses,
         items=items,
         alerts=alerts
     )
@@ -470,7 +499,9 @@ def storekeeper_dashboard():
 @login_required(roles=["admin", "storekeeper"])
 def storekeeper_adjust():
     warehouse_id = int(request.form.get("warehouse_id"))
-    _validate_storekeeper_warehouse(warehouse_id)
+    wh = require_warehouse_access(warehouse_id)
+    if wh["is_main"] or warehouse_id == 1:
+        abort(403, description="ممنوع إجراء تسوية جردية على المستودع الرئيسي.")
 
     item_id = int(request.form.get("item_id"))
     actual_qty = float(request.form.get("actual_qty", 0))
@@ -654,6 +685,8 @@ def add_item():
 @app.route("/items/receive", methods=["POST"])
 @login_required(roles=["admin", "storekeeper"])
 def receive_stock():
+    # الاستلام في المستودع الرئيسي (wid=1) — أمين المخزن ممنوع من الرئيسي نهائياً
+    require_warehouse_access(1)
     item_id = int(request.form.get("item_id"))
     qty     = float(request.form.get("qty", 0))
     ref_no  = request.form.get("ref_no", "")
@@ -802,6 +835,7 @@ def factory_set_status(wid):
 @app.route("/factory/<int:wid>/closing-report")
 @login_required()
 def overhaul_closing_report(wid):
+    require_warehouse_access(wid)
     report = db.get_overhaul_closing_report(wid)
     if not report:
         flash("المستودع غير موجود.", "danger")
@@ -828,10 +862,7 @@ def loss_report():
 @app.route("/factory/<int:wid>")
 @login_required()
 def factory_dashboard(wid):
-    warehouse = db.get_warehouse(wid)
-    if not warehouse:
-        flash("المستودع غير موجود.", "danger")
-        return redirect(url_for("index"))
+    warehouse = require_warehouse_access(wid)
 
     dash   = db.get_factory_dashboard(wid)
     items  = [dict(r) for r in db.get_items()]
@@ -856,6 +887,7 @@ def factory_dashboard(wid):
 @login_required(roles=["admin", "storekeeper"])
 def transfer():
     site_wid = int(request.form.get("site_wid"))
+    require_warehouse_access(site_wid)
     item_id  = int(request.form.get("item_id"))
     qty      = float(request.form.get("qty", 0))
     note     = request.form.get("note", "")
@@ -896,6 +928,7 @@ def transfer():
 @login_required(roles=["admin", "storekeeper"])
 def movement():
     warehouse_id = int(request.form.get("warehouse_id"))
+    require_warehouse_access(warehouse_id)
     item_id      = int(request.form.get("item_id"))
     mtype        = request.form.get("type", "").upper()
     qty          = float(request.form.get("qty", 0))
@@ -967,7 +1000,10 @@ def movement_log():
     mtype     = request.args.get("type")
     date_from = request.args.get("from")
     date_to   = request.args.get("to")
-    warehouses = db.get_warehouses()
+    u_obj = _get_session_user()
+    if wid and wid.isdigit():
+        require_warehouse_access(int(wid))
+    warehouses = [w for w in db.get_warehouses() if can_access_warehouse(w["id"], user=u_obj)]
 
     logs = db.get_movements_log(
         warehouse_id=int(wid) if wid else None,

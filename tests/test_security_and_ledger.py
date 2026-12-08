@@ -515,6 +515,51 @@ class ImpactWMSTestCase(unittest.TestCase):
         self.assertIn("before", rebuilt)
         self.assertIn("after", rebuilt)
 
+    # ── 3.5ب.3 أبواب أمين المخزن الموحدة (can_access_warehouse) ────────────
+    def test_item35b_3_storekeeper_warehouse_gates_all_routes(self):
+        self.db.add_item("GT-001", "صاروخ", "قطعة", 500.0, "TLS", 2, "A-1", "عام")
+        self.db.add_to_main_stock(1, 50, "PO-1", user_id=1, reason="توريد")
+        wa = self.db.create_site_warehouse("موقع أ", "2026-12-01")
+        wb = self.db.create_site_warehouse("موقع ب", "2026-12-02")
+        self.db.transfer(wa, 1, 10, 500.0, user_id=1, reason="تجهيز أ")
+        self.db.transfer(wb, 1, 10, 500.0, user_id=1, reason="تجهيز ب")
+
+        self.db.add_user("sk_a", "StrongPass!A", "أمين موقع أ", "storekeeper", must_change_password=0, assigned_warehouse_id=wa)
+        sk_a = self.db.authenticate_user("sk_a", "StrongPass!A")
+        tok = self._login_as("storekeeper", username="sk_a", user_id=sk_a["id"])
+
+        # محاولة الكتابة على موقع ب وعلى الرئيسي (1) في الأربع routes -> كلها تترفض 403
+        for target_wid in (wb, 1):
+            self.assertEqual(self.client.post("/storekeeper/adjust", data={
+                "csrf_token": tok, "warehouse_id": target_wid, "item_id": 1, "actual_qty": 5, "reason": "محاولة"
+            }).status_code, 403)
+            self.assertEqual(self.client.post("/movement", data={
+                "csrf_token": tok, "warehouse_id": target_wid, "item_id": 1, "type": "CONSUMED", "qty": 1, "reason": "محاولة"
+            }).status_code, 403)
+            self.assertEqual(self.client.post("/transfer", data={
+                "csrf_token": tok, "site_wid": target_wid, "item_id": 1, "qty": 1, "reason": "محاولة"
+            }).status_code, 403)
+
+        # /items/receive (المستودع الرئيسي) يترفض 403 وفورم الاستلام مخفي من /items
+        self.assertEqual(self.client.post("/items/receive", data={
+            "csrf_token": tok, "item_id": 1, "qty": 5, "reason": "محاولة استلام"
+        }).status_code, 403)
+        self.assertNotIn("receiveModal", self.client.get("/items").data.decode("utf-8"))
+
+        # مسموح له يشتغل على موقع أ المعين له
+        self.assertEqual(self.client.post("/movement", data={
+            "csrf_token": tok, "warehouse_id": wa, "item_id": 1, "type": "CONSUMED", "qty": 1, "reason": "استهلاك بموقع أ"
+        }).status_code, 302)
+
+        # أمين مخزن بدون تعيين (None) مسموح له بكل المواقع الفرعية وممنوع من الرئيسي نهائياً
+        self.db.add_user("sk_all", "StrongPass!All", "أمين عام مواقع", "storekeeper", must_change_password=0, assigned_warehouse_id=None)
+        sk_all = self.db.authenticate_user("sk_all", "StrongPass!All")
+        tok_all = self._login_as("storekeeper", username="sk_all", user_id=sk_all["id"])
+        self.assertEqual(self.client.get(f"/factory/{wb}").status_code, 200)
+        self.assertEqual(self.client.post("/items/receive", data={
+            "csrf_token": tok_all, "item_id": 1, "qty": 5, "reason": "محاولة"
+        }).status_code, 403)
+
 
 if __name__ == "__main__":
     unittest.main()
