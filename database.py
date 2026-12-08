@@ -163,6 +163,36 @@ def init_db():
             created_at TEXT NOT NULL DEFAULT (datetime('now'))
         );
 
+        CREATE TABLE IF NOT EXISTS purchase_invoices (
+            id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+            supplier_invoice_no TEXT    NOT NULL,
+            supplier_id         INTEGER NOT NULL,
+            warehouse_id        INTEGER NOT NULL,
+            invoice_date        TEXT    NOT NULL,
+            total_amount        REAL    NOT NULL DEFAULT 0,
+            status              TEXT    NOT NULL DEFAULT 'draft', -- draft | received | cancelled
+            created_by          INTEGER,
+            received_by         INTEGER,
+            received_at         TEXT,
+            notes               TEXT    NOT NULL DEFAULT '',
+            created_at          TEXT    NOT NULL,
+            FOREIGN KEY (supplier_id)  REFERENCES suppliers(id),
+            FOREIGN KEY (warehouse_id) REFERENCES warehouses(id),
+            FOREIGN KEY (created_by)   REFERENCES users(id),
+            FOREIGN KEY (received_by)  REFERENCES users(id)
+        );
+
+        CREATE TABLE IF NOT EXISTS purchase_invoice_lines (
+            id         INTEGER PRIMARY KEY AUTOINCREMENT,
+            invoice_id INTEGER NOT NULL,
+            item_id    INTEGER NOT NULL,
+            qty        REAL    NOT NULL,
+            unit_cost  REAL    NOT NULL DEFAULT 0,
+            line_total REAL    NOT NULL DEFAULT 0,
+            FOREIGN KEY (invoice_id) REFERENCES purchase_invoices(id),
+            FOREIGN KEY (item_id)    REFERENCES items(id)
+        );
+
         CREATE INDEX IF NOT EXISTS idx_movements_wh_item_date ON movements (warehouse_id, item_id, date);
         CREATE INDEX IF NOT EXISTS idx_movements_doc_no ON movements (doc_no);
     """)
@@ -794,27 +824,42 @@ def rebuild_stock(con=None):
 
 # ─── المخزون والجرد والتسويات ───────────────────────────────────────────────
 
+def _insert_received_movement(cur, warehouse_id, item_id, qty, unit_cost, reason_text, ref_no="", user_id=None, doc_no=None):
+    """دالة موحدة لتسجيل حركة RECEIVED (IN) على أي مخزن قابل للكتابة وتحديث الكاش من الليدجر"""
+    chk = _check_warehouse_writable(cur, warehouse_id, allow_closing=False)
+    if not chk["ok"]:
+        raise ValueError(chk["msg"])
+    dno = doc_no or _generate_doc_no("REC")
+    uc = float(unit_cost)
+    q = float(qty)
+    cur.execute(
+        "INSERT INTO movements (warehouse_id, item_id, type, direction, doc_no, qty, cost, unit_cost, date, note, reason, ref_no, user_id) "
+        "VALUES (?, ?, 'RECEIVED', 'IN', ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (warehouse_id, item_id, dno, q, round(q * uc, 2), uc, cairo_now_iso(), reason_text, reason_text, ref_no, user_id)
+    )
+    mid = cur.lastrowid
+    _sync_stock_pair(cur, warehouse_id, item_id)
+    return mid
+
+
 def add_to_main_stock(item_id, qty, ref_no="", user_id=None, reason=""):
     reason_text = (reason or "").strip()
     if not reason_text:
         raise ValueError("سبب الاستلام إجباري ولا يمكن تركه فارغاً.")
     con = get_db()
     cur = con.cursor()
-    chk = _check_warehouse_writable(cur, 1, allow_closing=False)
-    if not chk["ok"]:
+    item_row = cur.execute("SELECT unit_cost FROM items WHERE id=?", (item_id,)).fetchone()
+    if not item_row:
         con.close()
-        raise ValueError(chk["msg"])
-    doc_no = _generate_doc_no("REC")
-    cur.execute(
-        "INSERT INTO movements (warehouse_id, item_id, type, direction, doc_no, qty, cost, unit_cost, date, note, reason, ref_no, user_id) "
-        "SELECT 1, ?, 'RECEIVED', 'IN', ?, ?, ?*unit_cost, unit_cost, ?, ?, ?, ?, ? "
-        "FROM items WHERE id=?",
-        (item_id, doc_no, qty, qty, cairo_now_iso(), reason_text, reason_text, ref_no, user_id, item_id)
-    )
-    mid = cur.lastrowid
-    _sync_stock_pair(cur, 1, item_id)
-    con.commit()
-    con.close()
+        raise ValueError("الصنف غير موجود.")
+    try:
+        mid = _insert_received_movement(
+            cur, 1, item_id, qty, float(item_row["unit_cost"]),
+            reason_text=reason_text, ref_no=ref_no, user_id=user_id
+        )
+        con.commit()
+    finally:
+        con.close()
     return mid
 
 
@@ -1764,3 +1809,258 @@ def set_supplier_active(sid, active: bool):
     con.execute("UPDATE suppliers SET active=? WHERE id=?", (1 if active else 0, sid))
     con.commit()
     con.close()
+
+
+# ─── فواتير الشراء (المرحلة 4) ──────────────────────────────────────────────
+
+def create_purchase_invoice(supplier_invoice_no, supplier_id, warehouse_id, invoice_date, lines, created_by=None, notes=""):
+    inv_no = (supplier_invoice_no or "").strip()
+    if not inv_no:
+        raise ValueError("رقم فاتورة المورد إجباري.")
+    if not lines:
+        raise ValueError("يجب إضافة سطر واحد على الأقل للفاتورة.")
+
+    con = get_db()
+    cur = con.cursor()
+    total = 0.0
+    clean_lines = []
+    for ln in lines:
+        iid = int(ln["item_id"])
+        qty = float(ln["qty"])
+        uc = float(ln.get("unit_cost", 0) or 0)
+        if qty <= 0 or uc < 0:
+            con.close()
+            raise ValueError("الكمية يجب أن تكون أكبر من صفر والسعر غير سالب.")
+        lt = round(qty * uc, 2)
+        total = round(total + lt, 2)
+        clean_lines.append((iid, qty, uc, lt))
+
+    cur.execute(
+        """
+        INSERT INTO purchase_invoices
+            (supplier_invoice_no, supplier_id, warehouse_id, invoice_date, total_amount, status, created_by, notes, created_at)
+        VALUES (?,?,?,?,?,'draft',?,?,?)
+        """,
+        (inv_no, int(supplier_id), int(warehouse_id), (invoice_date or cairo_now().strftime("%Y-%m-%d")).strip(),
+         total, created_by, (notes or "").strip(), cairo_now_iso())
+    )
+    pid = cur.lastrowid
+    for iid, qty, uc, lt in clean_lines:
+        cur.execute(
+            "INSERT INTO purchase_invoice_lines (invoice_id, item_id, qty, unit_cost, line_total) VALUES (?,?,?,?,?)",
+            (pid, iid, qty, uc, lt)
+        )
+    con.commit()
+    con.close()
+    return pid
+
+
+def get_purchase_invoices(warehouse_ids=None):
+    con = get_db()
+    q = """
+        SELECT p.*, s.name AS supplier_name, s.code AS supplier_code,
+               w.name AS warehouse_name,
+               COALESCE(uc.full_name, '—') AS created_by_name,
+               COALESCE(ur.full_name, '—') AS received_by_name
+        FROM purchase_invoices p
+        JOIN suppliers s ON s.id = p.supplier_id
+        JOIN warehouses w ON w.id = p.warehouse_id
+        LEFT JOIN users uc ON uc.id = p.created_by
+        LEFT JOIN users ur ON ur.id = p.received_by
+        WHERE 1=1
+    """
+    params = []
+    if warehouse_ids is not None:
+        if not warehouse_ids:
+            con.close()
+            return []
+        placeholders = ",".join("?" for _ in warehouse_ids)
+        q += f" AND p.warehouse_id IN ({placeholders})"
+        params.extend(warehouse_ids)
+    q += " ORDER BY p.id DESC"
+    rows = con.execute(q, params).fetchall()
+    con.close()
+    return [dict(r) for r in rows]
+
+
+def get_purchase_invoice(pid):
+    con = get_db()
+    inv = con.execute("""
+        SELECT p.*, s.name AS supplier_name, s.code AS supplier_code,
+               w.name AS warehouse_name,
+               COALESCE(uc.full_name, '—') AS created_by_name,
+               COALESCE(ur.full_name, '—') AS received_by_name
+        FROM purchase_invoices p
+        JOIN suppliers s ON s.id = p.supplier_id
+        JOIN warehouses w ON w.id = p.warehouse_id
+        LEFT JOIN users uc ON uc.id = p.created_by
+        LEFT JOIN users ur ON ur.id = p.received_by
+        WHERE p.id = ?
+    """, (pid,)).fetchone()
+    if not inv:
+        con.close()
+        return None
+    lines = con.execute("""
+        SELECT l.*, i.code, i.name AS item_name, i.unit
+        FROM purchase_invoice_lines l
+        JOIN items i ON i.id = l.item_id
+        WHERE l.invoice_id = ?
+        ORDER BY l.id
+    """, (pid,)).fetchall()
+    con.close()
+    result = dict(inv)
+    result["lines"] = [dict(x) for x in lines]
+    return result
+
+
+def update_purchase_invoice(pid, supplier_invoice_no, supplier_id, warehouse_id, invoice_date, lines, notes=""):
+    con = get_db()
+    cur = con.cursor()
+    inv = cur.execute("SELECT status FROM purchase_invoices WHERE id=?", (pid,)).fetchone()
+    if not inv:
+        con.close()
+        return {"ok": False, "msg": "الفاتورة غير موجودة."}
+    if inv["status"] != "draft":
+        con.close()
+        return {"ok": False, "msg": "لا يمكن تعديل الفاتورة إلا في حالة المسودة (draft) فقط."}
+
+    inv_no = (supplier_invoice_no or "").strip()
+    if not inv_no or not lines:
+        con.close()
+        return {"ok": False, "msg": "رقم الفاتورة وسطر واحد على الأقل حقول إجبارية."}
+
+    total = 0.0
+    clean_lines = []
+    for ln in lines:
+        iid = int(ln["item_id"])
+        qty = float(ln["qty"])
+        uc = float(ln.get("unit_cost", 0) or 0)
+        if qty <= 0 or uc < 0:
+            con.close()
+            return {"ok": False, "msg": "الكمية يجب أن تكون أكبر من صفر والسعر غير سالب."}
+        lt = round(qty * uc, 2)
+        total = round(total + lt, 2)
+        clean_lines.append((iid, qty, uc, lt))
+
+    cur.execute(
+        """
+        UPDATE purchase_invoices
+        SET supplier_invoice_no=?, supplier_id=?, warehouse_id=?, invoice_date=?, total_amount=?, notes=?
+        WHERE id=? AND status='draft'
+        """,
+        (inv_no, int(supplier_id), int(warehouse_id), invoice_date, total, (notes or "").strip(), pid)
+    )
+    cur.execute("DELETE FROM purchase_invoice_lines WHERE invoice_id=?", (pid,))
+    for iid, qty, uc, lt in clean_lines:
+        cur.execute(
+            "INSERT INTO purchase_invoice_lines (invoice_id, item_id, qty, unit_cost, line_total) VALUES (?,?,?,?,?)",
+            (pid, iid, qty, uc, lt)
+        )
+    con.commit()
+    con.close()
+    return {"ok": True, "msg": "تم تحديث الفاتورة المسودة بنجاح."}
+
+
+def cancel_purchase_invoice(pid):
+    con = get_db()
+    cur = con.cursor()
+    inv = cur.execute("SELECT status FROM purchase_invoices WHERE id=?", (pid,)).fetchone()
+    if not inv:
+        con.close()
+        return {"ok": False, "msg": "الفاتورة غير موجودة."}
+    if inv["status"] != "draft":
+        con.close()
+        return {"ok": False, "msg": "لا يمكن إلغاء الفاتورة إلا وهي في حالة مسودة (draft)."}
+    cur.execute("UPDATE purchase_invoices SET status='cancelled' WHERE id=? AND status='draft'", (pid,))
+    con.commit()
+    con.close()
+    return {"ok": True, "msg": "تم إلغاء الفاتورة المسودة."}
+
+
+def receive_purchase_invoice(pid, user_id=None) -> dict:
+    """
+    استلام فاتورة شراء (مرة واحدة فقط):
+    - يحول الحالة من draft إلى received
+    - ينشئ حركة RECEIVED (IN) لكل سطر عبر _insert_received_movement (وليس كتابة مباشرة في stock)
+    - أي محاولة استلام ثانية تترفض
+    """
+    con = get_db()
+    cur = con.cursor()
+    inv = cur.execute("SELECT * FROM purchase_invoices WHERE id=?", (pid,)).fetchone()
+    if not inv:
+        con.close()
+        return {"ok": False, "msg": "الفاتورة غير موجودة."}
+    if inv["status"] != "draft":
+        con.close()
+        return {"ok": False, "msg": f"لا يمكن استلام هذه الفاتورة لأن حالتها الحالية ({inv['status']}). الاستلام يتم مرة واحدة فقط."}
+
+    chk = _check_warehouse_writable(cur, inv["warehouse_id"], allow_closing=False)
+    if not chk["ok"]:
+        con.close()
+        return chk
+
+    lines = cur.execute("SELECT * FROM purchase_invoice_lines WHERE invoice_id=? ORDER BY id", (pid,)).fetchall()
+    if not lines:
+        con.close()
+        return {"ok": False, "msg": "الفاتورة لا تحتوي على أي سطور للاستلام."}
+
+    doc_no = _generate_doc_no("PINV")
+    movement_ids = []
+    try:
+        for ln in lines:
+            mid = _insert_received_movement(
+                cur,
+                warehouse_id=inv["warehouse_id"],
+                item_id=ln["item_id"],
+                qty=ln["qty"],
+                unit_cost=ln["unit_cost"],
+                reason_text=f"استلام فاتورة شراء #{inv['supplier_invoice_no']}",
+                ref_no=inv["supplier_invoice_no"],
+                user_id=user_id,
+                doc_no=doc_no,
+            )
+            movement_ids.append(mid)
+
+        cur.execute(
+            "UPDATE purchase_invoices SET status='received', received_by=?, received_at=? WHERE id=? AND status='draft'",
+            (user_id, cairo_now_iso(), pid)
+        )
+        con.commit()
+    except Exception as e:
+        con.rollback()
+        con.close()
+        return {"ok": False, "msg": f"فشل استلام الفاتورة: {e}"}
+
+    con.close()
+    return {
+        "ok": True,
+        "msg": f"تم استلام الفاتورة #{inv['supplier_invoice_no']} وتسجيل {len(movement_ids)} حركة IN ({doc_no}).",
+        "doc_no": doc_no,
+        "movement_ids": movement_ids,
+    }
+
+
+def get_last_purchase_prices():
+    """تقرير بآخر سعر شراء لكل صنف من الفواتير المستلمة (received)"""
+    con = get_db()
+    rows = con.execute("""
+        SELECT i.id AS item_id, i.code, i.name AS item_name, i.unit,
+               l.unit_cost AS last_unit_cost, l.qty AS last_qty,
+               p.invoice_date, p.supplier_invoice_no, s.name AS supplier_name
+        FROM purchase_invoice_lines l
+        JOIN purchase_invoices p ON p.id = l.invoice_id
+        JOIN items i ON i.id = l.item_id
+        JOIN suppliers s ON s.id = p.supplier_id
+        WHERE p.status = 'received'
+          AND l.id = (
+              SELECT l2.id
+              FROM purchase_invoice_lines l2
+              JOIN purchase_invoices p2 ON p2.id = l2.invoice_id
+              WHERE l2.item_id = l.item_id AND p2.status = 'received'
+              ORDER BY p2.invoice_date DESC, p2.id DESC, l2.id DESC
+              LIMIT 1
+          )
+        ORDER BY i.name
+    """).fetchall()
+    con.close()
+    return [dict(r) for r in rows]

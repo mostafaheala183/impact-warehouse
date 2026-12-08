@@ -1,0 +1,83 @@
+{% extends "base.html" %}
+{% block title %}فاتورة شراء #{{ inv.supplier_invoice_no }} – IMPACT WMS{% endblock %}
+{% block page_title %}<i class="bi bi-receipt me-2"></i>فاتورة شراء: {{ inv.supplier_invoice_no }}{% endblock %}
+
+{% block content %}
+<div class="card border-0 shadow-sm mb-4">
+  <div class="card-body d-flex flex-wrap justify-content-between align-items-center gap-3">
+    <div>
+      <h5 class="fw-bold mb-1">{{ inv.supplier_name }} — <code>{{ inv.supplier_invoice_no }}</code></h5>
+      <div class="small text-muted">
+        المستودع: <strong>{{ inv.warehouse_name }}</strong>
+        &nbsp;|&nbsp; التاريخ: {{ inv.invoice_date }}
+        &nbsp;|&nbsp; الحالة:
+        {% if inv.status == 'received' %}<span class="badge bg-success">مستلمة (received)</span>
+        {% elif inv.status == 'cancelled' %}<span class="badge bg-secondary">ملغاة (cancelled)</span>
+        {% else %}<span class="badge bg-warning text-dark">مسودة (draft)</span>{% endif %}
+      </div>
+    </div>
+    <div class="d-flex gap-2">
+      <a href="{{ url_for('purchase_invoices_page') }}" class="btn btn-sm btn-outline-secondary">العودة للفواتير</a>
+      {% if inv.status == 'draft' %}
+      <form method="POST" action="{{ url_for('purchase_invoice_receive', pid=inv.id) }}" class="d-inline"
+            onsubmit="return confirm('تأكيد استلام الفاتورة؟ سيتم تسجيل حركات IN في السجل ولا يمكن تعديلها بعد الاستلام.')">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
+        <button type="submit" class="btn btn-sm btn-success fw-bold"><i class="bi bi-box-arrow-in-down me-1"></i>استلام الفاتورة</button>
+      </form>
+      <form method="POST" action="{{ url_for('purchase_invoice_cancel', pid=inv.id) }}" class="d-inline"
+            onsubmit="return confirm('إلغاء هذه الفاتورة المسودة؟')">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
+        <button type="submit" class="btn btn-sm btn-outline-danger">إلغاء المسودة</button>
+      </form>
+      {% endif %}
+    </div>
+  </div>
+</div>
+
+<div class="card border-0 shadow-sm mb-4">
+  <div class="section-header">
+    <i class="bi bi-list-ol accent"></i>
+    <strong>سطور الفاتورة</strong>
+  </div>
+  <div class="card-body p-0">
+    <div class="table-responsive">
+      <table class="table table-hover mb-0">
+        <thead>
+          <tr>
+            <th>الكود</th>
+            <th>الصنف</th>
+            <th>الوحدة</th>
+            <th class="text-center">الكمية</th>
+            {% if can_view_prices %}
+            <th class="text-center">سعر الوحدة (ج.م)</th>
+            <th class="text-center">الإجمالي (ج.م)</th>
+            {% endif %}
+          </tr>
+        </thead>
+        <tbody>
+          {% for ln in inv.lines %}
+          <tr>
+            <td><code>{{ ln.code }}</code></td>
+            <td class="fw-semibold">{{ ln.item_name }}</td>
+            <td>{{ ln.unit }}</td>
+            <td class="text-center fw-bold">{{ "{:,.2f}".format(ln.qty) }}</td>
+            {% if can_view_prices %}
+            <td class="text-center">{{ "{:,.2f}".format(ln.unit_cost) }}</td>
+            <td class="text-center fw-bold text-primary">{{ "{:,.2f}".format(ln.line_total) }}</td>
+            {% endif %}
+          </tr>
+          {% endfor %}
+        </tbody>
+        {% if can_view_prices %}
+        <tfoot>
+          <tr class="table-warning fw-bold">
+            <td colspan="5" class="text-center">إجمالي الفاتورة</td>
+            <td class="text-center fs-6 text-primary">{{ "{:,.2f}".format(inv.total_amount) }} ج.م</td>
+          </tr>
+        </tfoot>
+        {% endif %}
+      </table>
+    </div>
+  </div>
+</div>
+{% endblock %}

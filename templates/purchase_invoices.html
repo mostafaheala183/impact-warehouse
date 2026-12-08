@@ -1,0 +1,192 @@
+{% extends "base.html" %}
+{% block title %}فواتير الشراء – IMPACT WMS{% endblock %}
+{% block page_title %}<i class="bi bi-receipt-cutoff me-2"></i>فواتير الشراء والاستلام{% endblock %}
+
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-4 flex-wrap gap-2">
+  <div class="text-muted small">إنشاء فواتير شراء مسودة (draft) واستلامها مرة واحدة في الليدجر (حركات IN)</div>
+  <button class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#newInvModal">
+    <i class="bi bi-plus-lg me-1"></i>إنشاء فاتورة شراء جديدة
+  </button>
+</div>
+
+<div class="card border-0 shadow-sm mb-4">
+  <div class="section-header">
+    <i class="bi bi-file-earmark-spreadsheet accent"></i>
+    <strong>فواتير الشراء المسجلة</strong>
+    <span class="badge bg-warning text-dark ms-auto">{{ invoices|length }} فاتورة</span>
+  </div>
+  <div class="card-body p-0">
+    <div class="table-responsive">
+      <table class="table table-hover align-middle mb-0">
+        <thead>
+          <tr>
+            <th>#</th>
+            <th>رقم فاتورة المورد</th>
+            <th>المورد</th>
+            <th>المستودع</th>
+            <th>التاريخ</th>
+            {% if can_view_prices %}<th class="text-center">الإجمالي (ج.م)</th>{% endif %}
+            <th class="text-center">الحالة</th>
+            <th>المنشئ / المستلم</th>
+            <th class="text-center">عرض</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for inv in invoices %}
+          <tr>
+            <td>{{ inv.id }}</td>
+            <td><code class="fw-bold text-primary">{{ inv.supplier_invoice_no }}</code></td>
+            <td class="fw-semibold">{{ inv.supplier_name }}</td>
+            <td class="small">{{ inv.warehouse_name }}</td>
+            <td class="small">{{ inv.invoice_date }}</td>
+            {% if can_view_prices %}
+            <td class="text-center fw-bold text-primary">{{ "{:,.2f}".format(inv.total_amount) }}</td>
+            {% endif %}
+            <td class="text-center">
+              {% if inv.status == 'received' %}<span class="badge bg-success">مستلمة (received)</span>
+              {% elif inv.status == 'cancelled' %}<span class="badge bg-secondary">ملغاة (cancelled)</span>
+              {% else %}<span class="badge bg-warning text-dark">مسودة (draft)</span>{% endif %}
+            </td>
+            <td class="small text-muted">{{ inv.created_by_name }} / {{ inv.received_by_name }}</td>
+            <td class="text-center">
+              <a href="{{ url_for('purchase_invoice_detail', pid=inv.id) }}" class="btn btn-sm btn-outline-primary py-0 px-2">
+                <i class="bi bi-eye"></i> تفاصيل
+              </a>
+            </td>
+          </tr>
+          {% else %}
+          <tr><td colspan="9" class="text-center text-muted py-5">لا توجد فواتير شراء مسجلة بعد.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+{% if can_view_prices %}
+<div class="card border-0 shadow-sm">
+  <div class="section-header">
+    <i class="bi bi-tag-fill accent"></i>
+    <strong>آخر سعر شراء لكل صنف (من الفواتير المستلمة)</strong>
+  </div>
+  <div class="card-body p-0">
+    <div class="table-responsive">
+      <table class="table table-sm table-hover mb-0">
+        <thead>
+          <tr>
+            <th>الكود</th>
+            <th>الصنف</th>
+            <th>المورد</th>
+            <th>رقم الفاتورة</th>
+            <th>التاريخ</th>
+            <th class="text-center">آخر سعر شراء (ج.م)</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for lp in last_prices %}
+          <tr>
+            <td><code>{{ lp.code }}</code></td>
+            <td class="fw-semibold">{{ lp.item_name }}</td>
+            <td>{{ lp.supplier_name }}</td>
+            <td><code>{{ lp.supplier_invoice_no }}</code></td>
+            <td class="small">{{ lp.invoice_date }}</td>
+            <td class="text-center fw-bold text-primary">{{ "{:,.2f}".format(lp.last_unit_cost) }} ج.م</td>
+          </tr>
+          {% else %}
+          <tr><td colspan="6" class="text-center text-muted py-4">لا توجد فواتير مستلمة بعد.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+{% endif %}
+
+<!-- مودال إنشاء فاتورة شراء -->
+<div class="modal fade" id="newInvModal" tabindex="-1">
+  <div class="modal-dialog modal-lg">
+    <form method="POST" action="{{ url_for('purchase_invoices_add') }}" class="modal-content">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
+      <div class="modal-header">
+        <h5 class="modal-title"><i class="bi bi-plus-circle me-2"></i>إنشاء فاتورة شراء (مسودة)</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <div class="row g-3 mb-3">
+          <div class="col-md-4">
+            <label class="form-label fw-bold">رقم فاتورة المورد *</label>
+            <input type="text" name="supplier_invoice_no" class="form-control" required placeholder="INV-2026-001"/>
+          </div>
+          <div class="col-md-4">
+            <label class="form-label fw-bold">المورد *</label>
+            <select name="supplier_id" class="form-select" required>
+              <option value="">– اختر المورد –</option>
+              {% for s in suppliers %}
+              <option value="{{ s.id }}">{{ s.code }} – {{ s.name }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="col-md-4">
+            <label class="form-label fw-bold">المستودع *</label>
+            <select name="warehouse_id" class="form-select" required>
+              {% for w in warehouses %}
+              <option value="{{ w.id }}">{{ w.name }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="col-md-4">
+            <label class="form-label fw-bold">تاريخ الفاتورة *</label>
+            <input type="date" name="invoice_date" class="form-control" value="{{ today }}" required/>
+          </div>
+          <div class="col-md-8">
+            <label class="form-label fw-bold">ملاحظات</label>
+            <input type="text" name="notes" class="form-control"/>
+          </div>
+        </div>
+
+        <hr/>
+        <div class="d-flex justify-content-between align-items-center mb-2">
+          <strong>سطور الفاتورة</strong>
+          <button type="button" class="btn btn-sm btn-outline-primary" onclick="addInvLine()">+ إضافة سطر</button>
+        </div>
+        <div id="invLinesContainer">
+          <div class="row g-2 mb-2 inv-line">
+            <div class="col-md-6">
+              <select name="item_id[]" class="form-select form-select-sm" required>
+                <option value="">– اختر الصنف –</option>
+                {% for item in items %}
+                <option value="{{ item.id }}">{{ item.code }} – {{ item.name }} ({{ item.unit }})</option>
+                {% endfor %}
+              </select>
+            </div>
+            <div class="col-md-3">
+              <input type="number" name="qty[]" class="form-control form-control-sm" min="0.001" step="any" placeholder="الكمية" required/>
+            </div>
+            {% if can_edit_prices %}
+            <div class="col-md-3">
+              <input type="number" name="unit_cost[]" class="form-control form-control-sm" min="0" step="any" placeholder="سعر الوحدة" value="0" required/>
+            </div>
+            {% endif %}
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">إلغاء</button>
+        <button type="submit" class="btn btn-primary">حفظ كمسودة</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<script>
+function addInvLine() {
+  const container = document.getElementById('invLinesContainer');
+  const first = container.querySelector('.inv-line');
+  const clone = first.cloneNode(true);
+  clone.querySelectorAll('input').forEach(i => i.value = i.name.includes('unit_cost') ? '0' : '');
+  clone.querySelectorAll('select').forEach(s => s.selectedIndex = 0);
+  container.appendChild(clone);
+}
+</script>
+{% endblock %}

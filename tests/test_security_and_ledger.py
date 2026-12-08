@@ -44,6 +44,7 @@ class ImpactWMSTestCase(unittest.TestCase):
 
     def _login_as(self, role, username=None, user_id=1):
         with self.client.session_transaction() as sess:
+            sess.clear()
             sess["user_id"] = user_id
             sess["username"] = username or role
             sess["full_name"] = f"Test {role}"
@@ -873,6 +874,82 @@ class ImpactWMSTestCase(unittest.TestCase):
         self.client.post(f"/suppliers/toggle/{sid}", data={"csrf_token": tok})
         self.assertEqual(self.db.get_supplier(sid)["active"], 0)
         self.assertEqual(len(self.db.get_suppliers(only_active=False)), 1)
+
+    # ── المرحلة 4 (5): فواتير الشراء، الاستلام مرة واحدة عبر IN، الأسعار، وcan_access_warehouse ──
+    def test_phase4_item5_purchase_invoices_flow_and_rbac(self):
+        self.db.add_item("PI-001", "صاروخ شراء", "قطعة", 100.0, "TLS", 2, "A-1", "عام")
+        sup_id = self.db.add_supplier("SUP-P1", "مورد الشراء", "01012345678")
+        wa = self.db.create_site_warehouse("موقع شراء أ", "2026-12-01")
+        wb = self.db.create_site_warehouse("موقع شراء ب", "2026-12-02")
+
+        # إنشاء فاتورة مسودة على موقع أ بسعر 1234.56 (بواسطة accounts)
+        tok_acc = self._login_as("accounts", username="accounts", user_id=3)
+        r_add = self.client.post("/purchase-invoices/add", data={
+            "csrf_token": tok_acc, "supplier_invoice_no": "SINV-100", "supplier_id": sup_id,
+            "warehouse_id": wa, "invoice_date": "2026-12-05", "notes": "شراء عمرة",
+            "item_id[]": ["1"], "qty[]": ["5"], "unit_cost[]": ["1234.56"],
+        })
+        self.assertEqual(r_add.status_code, 302)
+        invs = self.db.get_purchase_invoices()
+        self.assertEqual(len(invs), 1)
+        pid = invs[0]["id"]
+        self.assertEqual(invs[0]["status"], "draft")
+
+        # التعديل مسموح في draft
+        r_ed = self.client.post(f"/purchase-invoices/{pid}/edit", data={
+            "csrf_token": tok_acc, "supplier_invoice_no": "SINV-100-ED", "supplier_id": sup_id,
+            "warehouse_id": wa, "invoice_date": "2026-12-05", "notes": "معدل",
+            "item_id[]": ["1"], "qty[]": ["6"], "unit_cost[]": ["1234.56"],
+        })
+        self.assertEqual(r_ed.status_code, 302)
+
+        # استلام الفاتورة مرة أولى -> received + حركة IN في movements (تطابق rebuild_stock!)
+        r_rec1 = self.client.post(f"/purchase-invoices/{pid}/receive", data={"csrf_token": tok_acc})
+        self.assertEqual(r_rec1.status_code, 302)
+        inv_after = self.db.get_purchase_invoice(pid)
+        self.assertEqual(inv_after["status"], "received")
+
+        con = self.db.get_db()
+        movs = con.execute("SELECT * FROM movements WHERE warehouse_id=? AND type='RECEIVED' AND direction='IN'", (wa,)).fetchall()
+        con.close()
+        self.assertEqual(len(movs), 1)
+        self.assertEqual(movs[0]["qty"], 6.0)
+        self.assertEqual(movs[0]["unit_cost"], 1234.56)
+
+        # rebuild_stock يثبت أن الرصيد جاء من حركات IN وليس كتابة مباشرة في stock
+        rebuilt = self.db.rebuild_stock()
+        after_map = {w["id"]: w["total_qty"] for w in rebuilt["after"]}
+        self.assertEqual(after_map[wa], 6.0)
+
+        # محاولة استلام ثانية تترفض (400) ومحاولة تعديل بعد الاستلام تترفض (400)
+        self.assertEqual(self.client.post(f"/purchase-invoices/{pid}/receive", data={"csrf_token": tok_acc}).status_code, 400)
+        self.assertEqual(self.client.post(f"/purchase-invoices/{pid}/edit", data={
+            "csrf_token": tok_acc, "supplier_invoice_no": "X", "supplier_id": sup_id,
+            "warehouse_id": wa, "invoice_date": "2026-12-05", "item_id[]": ["1"], "qty[]": ["1"], "unit_cost[]": ["1"]
+        }).status_code, 400)
+
+        # تقرير آخر سعر شراء لكل صنف
+        last_prices = self.db.get_last_purchase_prices()
+        self.assertEqual(len(last_prices), 1)
+        self.assertEqual(last_prices[0]["last_unit_cost"], 1234.56)
+
+        # صلاحية المخزن والأسعار لـ storekeeper:
+        # أمين موقع ب لا يرى فاتورة موقع أ (403)، وأمين موقع أ يراها بدون أي سعر في HTML
+        self.db.add_user("sk_pa", "StrongPass!PA", "أمين أ", "storekeeper", must_change_password=0, assigned_warehouse_id=wa)
+        self.db.add_user("sk_pb", "StrongPass!PB", "أمين ب", "storekeeper", must_change_password=0, assigned_warehouse_id=wb)
+        sk_b = self.db.authenticate_user("sk_pb", "StrongPass!PB")
+        self._login_as("storekeeper", username="sk_pb", user_id=sk_b["id"])
+        self.assertEqual(self.client.get(f"/purchase-invoices/{pid}").status_code, 403)
+        self.assertNotIn("SINV-100-ED", self.client.get("/purchase-invoices").data.decode("utf-8"))
+
+        sk_a = self.db.authenticate_user("sk_pa", "StrongPass!PA")
+        self._login_as("storekeeper", username="sk_pa", user_id=sk_a["id"])
+        r_sk_det = self.client.get(f"/purchase-invoices/{pid}")
+        self.assertEqual(r_sk_det.status_code, 200)
+        html_sk = r_sk_det.data.decode("utf-8")
+        self.assertIn("6.00", html_sk)
+        self.assertNotIn("1,234.56", html_sk)
+        self.assertNotIn("1234.56", html_sk)
 
 
 if __name__ == "__main__":

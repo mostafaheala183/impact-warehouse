@@ -91,6 +91,7 @@ PRICE_KEYS = frozenset({
     "opening_cost", "transferred_cost", "returned_cost", "consumed_cost",
     "damaged_cost", "loss_cost", "unreturned_cost", "total_loss_value",
     "adjustment_cost", "reconciliation_diff_egp", "diff_egp",
+    "total_amount", "line_total", "last_unit_cost",
 })
 
 
@@ -1141,6 +1142,168 @@ def suppliers_toggle(sid):
     db.set_supplier_active(sid, new_active)
     flash("✅ تم تفعيل المورد." if new_active else "🗂️ تم تعطيل المورد مع الاحتفاظ بسجله.", "info")
     return redirect(url_for("suppliers_page"))
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# فواتير الشراء (المرحلة 4)
+# ═══════════════════════════════════════════════════════════════════════════════
+
+def _parse_invoice_lines_from_form():
+    item_ids = request.form.getlist("item_id[]") or request.form.getlist("item_id")
+    qtys = request.form.getlist("qty[]") or request.form.getlist("qty")
+    costs = request.form.getlist("unit_cost[]") or request.form.getlist("unit_cost")
+
+    lines = []
+    for idx, raw_iid in enumerate(item_ids):
+        if not str(raw_iid).strip():
+            continue
+        iid = int(raw_iid)
+        qty = float(qtys[idx]) if idx < len(qtys) and str(qtys[idx]).strip() else 0.0
+        if can_edit_prices():
+            uc = float(costs[idx]) if idx < len(costs) and str(costs[idx]).strip() else 0.0
+        else:
+            raw_c = costs[idx] if idx < len(costs) else ""
+            if str(raw_c).strip() and float(raw_c) != 0:
+                abort(403, description="غير مسموح بتحديد أسعار الشراء إلا للأدمن أو الحسابات.")
+            uc = 0.0
+        lines.append({"item_id": iid, "qty": qty, "unit_cost": uc})
+    return lines
+
+
+@app.route("/purchase-invoices")
+@login_required(roles=["admin", "manager", "accounts", "storekeeper"])
+def purchase_invoices_page():
+    u_obj = _get_session_user()
+    allowed_wh = [w for w in db.get_warehouses() if can_access_warehouse(w["id"], user=u_obj)]
+    allowed_wids = [w["id"] for w in allowed_wh]
+
+    invoices = db.get_purchase_invoices(warehouse_ids=allowed_wids)
+    suppliers = db.get_suppliers(only_active=True)
+    items = [dict(r) for r in db.get_items()]
+    last_prices = db.get_last_purchase_prices() if can_view_prices() else []
+
+    if not can_view_prices():
+        invoices = strip_prices(invoices)
+        items = strip_prices(items)
+
+    return render_template(
+        "purchase_invoices.html",
+        invoices=invoices,
+        suppliers=suppliers,
+        warehouses=allowed_wh,
+        items=items,
+        last_prices=last_prices,
+        today=db.cairo_now().strftime("%Y-%m-%d"),
+    )
+
+
+@app.route("/purchase-invoices/add", methods=["POST"])
+@login_required(roles=["admin", "manager", "accounts", "storekeeper"])
+def purchase_invoices_add():
+    warehouse_id = int(request.form.get("warehouse_id"))
+    require_warehouse_access(warehouse_id)
+    lines = _parse_invoice_lines_from_form()
+    try:
+        pid = db.create_purchase_invoice(
+            supplier_invoice_no=request.form.get("supplier_invoice_no", ""),
+            supplier_id=int(request.form.get("supplier_id")),
+            warehouse_id=warehouse_id,
+            invoice_date=request.form.get("invoice_date", ""),
+            lines=lines,
+            created_by=session.get("user_id"),
+            notes=request.form.get("notes", ""),
+        )
+        flash(f"✅ تم إنشاء فاتورة الشراء المسودة (#{pid}) بنجاح.", "success")
+        return redirect(url_for("purchase_invoice_detail", pid=pid))
+    except Exception as e:
+        flash(f"❌ خطأ أثناء إنشاء الفاتورة: {e}", "danger")
+        return redirect(url_for("purchase_invoices_page"))
+
+
+@app.route("/purchase-invoices/<int:pid>")
+@login_required(roles=["admin", "manager", "accounts", "storekeeper"])
+def purchase_invoice_detail(pid):
+    inv = db.get_purchase_invoice(pid)
+    if not inv:
+        abort(404, description="فاتورة الشراء غير موجودة.")
+    require_warehouse_access(inv["warehouse_id"])
+
+    u_obj = _get_session_user()
+    allowed_wh = [w for w in db.get_warehouses() if can_access_warehouse(w["id"], user=u_obj)]
+    suppliers = db.get_suppliers(only_active=True)
+    items = [dict(r) for r in db.get_items()]
+
+    if not can_view_prices():
+        inv = strip_prices(inv)
+        items = strip_prices(items)
+
+    return render_template(
+        "purchase_invoice_detail.html",
+        inv=inv,
+        suppliers=suppliers,
+        warehouses=allowed_wh,
+        items=items,
+    )
+
+
+@app.route("/purchase-invoices/<int:pid>/edit", methods=["POST"])
+@login_required(roles=["admin", "manager", "accounts", "storekeeper"])
+def purchase_invoice_edit(pid):
+    inv = db.get_purchase_invoice(pid)
+    if not inv:
+        abort(404, description="فاتورة الشراء غير موجودة.")
+    require_warehouse_access(inv["warehouse_id"])
+
+    new_wid = int(request.form.get("warehouse_id"))
+    require_warehouse_access(new_wid)
+    lines = _parse_invoice_lines_from_form()
+
+    res = db.update_purchase_invoice(
+        pid=pid,
+        supplier_invoice_no=request.form.get("supplier_invoice_no", ""),
+        supplier_id=int(request.form.get("supplier_id")),
+        warehouse_id=new_wid,
+        invoice_date=request.form.get("invoice_date", ""),
+        lines=lines,
+        notes=request.form.get("notes", ""),
+    )
+    if res["ok"]:
+        flash(f"✅ {res['msg']}", "success")
+        return redirect(url_for("purchase_invoice_detail", pid=pid))
+    flash(f"❌ {res['msg']}", "danger")
+    return redirect(url_for("purchase_invoice_detail", pid=pid)), 400
+
+
+@app.route("/purchase-invoices/<int:pid>/receive", methods=["POST"])
+@login_required(roles=["admin", "manager", "accounts", "storekeeper"])
+def purchase_invoice_receive(pid):
+    inv = db.get_purchase_invoice(pid)
+    if not inv:
+        abort(404, description="فاتورة الشراء غير موجودة.")
+    require_warehouse_access(inv["warehouse_id"])
+
+    res = db.receive_purchase_invoice(pid, user_id=session.get("user_id"))
+    if res["ok"]:
+        flash(f"✅ {res['msg']}", "success")
+        return redirect(url_for("purchase_invoice_detail", pid=pid))
+    flash(f"❌ {res['msg']}", "danger")
+    return redirect(url_for("purchase_invoice_detail", pid=pid)), 400
+
+
+@app.route("/purchase-invoices/<int:pid>/cancel", methods=["POST"])
+@login_required(roles=["admin", "manager", "accounts", "storekeeper"])
+def purchase_invoice_cancel(pid):
+    inv = db.get_purchase_invoice(pid)
+    if not inv:
+        abort(404, description="فاتورة الشراء غير موجودة.")
+    require_warehouse_access(inv["warehouse_id"])
+
+    res = db.cancel_purchase_invoice(pid)
+    if res["ok"]:
+        flash(f"🗂️ {res['msg']}", "info")
+        return redirect(url_for("purchase_invoice_detail", pid=pid))
+    flash(f"❌ {res['msg']}", "danger")
+    return redirect(url_for("purchase_invoice_detail", pid=pid)), 400
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
