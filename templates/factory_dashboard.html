@@ -3,6 +3,15 @@
 {% block page_title %}
   <i class="bi bi-building me-2"></i>{{ warehouse.factory }}
   <small class="text-muted fs-6 fw-normal me-2">{{ warehouse.overhaul_date }}</small>
+  {% if not warehouse.is_main %}
+    {% if warehouse.status == 'CLOSED' %}
+      <span class="badge bg-secondary fs-6">🔒 مقفول (CLOSED)</span>
+    {% elif warehouse.status == 'CLOSING' %}
+      <span class="badge bg-warning text-dark fs-6">⏳ جاري الإقفال (CLOSING)</span>
+    {% else %}
+      <span class="badge bg-success fs-6">🔓 مفتوح (OPEN)</span>
+    {% endif %}
+  {% endif %}
 {% endblock %}
 
 {% block content %}
@@ -56,9 +65,12 @@
 <div class="card border-0 shadow-sm mb-4 p-3">
   <div class="d-flex gap-2 flex-wrap align-items-center">
     <strong class="text-muted small me-2">العمليات:</strong>
+    {% if warehouse.status == 'OPEN' %}
     <button class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#transferModal">
       <i class="bi bi-arrow-right-circle me-1"></i>تحويل من المستودع الرئيسي
     </button>
+    {% endif %}
+    {% if warehouse.status != 'CLOSED' %}
     <button class="btn btn-success" data-bs-toggle="modal" data-bs-target="#moveModal"
             onclick="setMoveType('RETURNED')">
       <i class="bi bi-arrow-left-circle me-1"></i>إرجاع للمستودع الرئيسي
@@ -75,10 +87,32 @@
             onclick="setMoveType('LOSS')">
       <i class="bi bi-dash-circle me-1"></i>تسجيل ضائع
     </button>
+    {% endif %}
+    <a href="{{ url_for('overhaul_closing_report', wid=warehouse.id) }}"
+       class="btn btn-outline-danger">
+      <i class="bi bi-file-earmark-check me-1"></i>تقرير الإقفال والفاقد
+    </a>
     <a href="{{ url_for('movement_log', wid=warehouse.id) }}"
        class="btn btn-outline-primary">
       <i class="bi bi-clock-history me-1"></i>السجل الكامل
     </a>
+    {% if not warehouse.is_main and current_user.role in ('admin', 'manager', 'accounts') %}
+      {% if warehouse.status == 'OPEN' %}
+      <form method="POST" action="{{ url_for('factory_set_status', wid=warehouse.id) }}" class="d-inline"
+            onsubmit="return confirm('بدء إقفال العمرة (CLOSING)؟ سيُمنع تحويل عِدد جديدة لحين إتمام الإرجاع والتسوية.')">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
+        <input type="hidden" name="status" value="CLOSING"/>
+        <button type="submit" class="btn btn-warning text-dark"><i class="bi bi-hourglass-split me-1"></i>بدء الإقفال</button>
+      </form>
+      {% elif warehouse.status == 'CLOSING' %}
+      <form method="POST" action="{{ url_for('factory_set_status', wid=warehouse.id) }}" class="d-inline"
+            onsubmit="return confirm('إقفال العمرة نهائياً (CLOSED) وإصدار تقرير الفاقد؟ لا يمكن تسجيل حركات بعد الإقفال.')">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
+        <input type="hidden" name="status" value="CLOSED"/>
+        <button type="submit" class="btn btn-dark"><i class="bi bi-lock-fill me-1"></i>إقفال نهائي</button>
+      </form>
+      {% endif %}
+    {% endif %}
     {% if not warehouse.is_main and current_user.role in ('admin', 'manager') %}
     <button class="btn btn-outline-secondary ms-auto" data-bs-toggle="modal" data-bs-target="#editWhModal" title="تعديل اسم وتاريخ الموقع">
       <i class="bi bi-pencil-square me-1"></i>تعديل بيانات الموقع

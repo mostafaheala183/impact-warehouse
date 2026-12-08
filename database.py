@@ -297,6 +297,43 @@ def delete_warehouse(wid):
     return {"ok": False, "msg": "ممنوع حذف المستودعات. يمكن إقفال العمرة فقط حفاظاً على السجل."}
 
 
+VALID_WAREHOUSE_STATUSES = ("OPEN", "CLOSING", "CLOSED")
+
+
+def set_warehouse_status(wid: int, new_status: str, user_id=None) -> dict:
+    """إدارة دورة حياة مخزن العمرة: OPEN -> CLOSING -> CLOSED"""
+    if wid == 1:
+        return {"ok": False, "msg": "لا يمكن تغيير حالة المستودع الرئيسي (IMPACT HQ)."}
+    new_status = (new_status or "").upper()
+    if new_status not in VALID_WAREHOUSE_STATUSES:
+        return {"ok": False, "msg": f"حالة غير صالحة: {new_status}"}
+
+    con = get_db()
+    cur = con.cursor()
+    wh = cur.execute("SELECT * FROM warehouses WHERE id=? AND is_main=0", (wid,)).fetchone()
+    if not wh:
+        con.close()
+        return {"ok": False, "msg": "المستودع الفرعي غير موجود."}
+
+    current = wh["status"] or "OPEN"
+    if current == "CLOSED":
+        con.close()
+        return {"ok": False, "msg": "هذا المستودع مقفول نهائياً (CLOSED) ولا يمكن تعديل حالته."}
+
+    if new_status == "CLOSED":
+        cur.execute(
+            "UPDATE warehouses SET status='CLOSED', closed_at=?, closed_by=? WHERE id=?",
+            (cairo_now_iso(), user_id, wid)
+        )
+    else:
+        cur.execute("UPDATE warehouses SET status=? WHERE id=?", (new_status, wid))
+
+    con.commit()
+    con.close()
+    labels = {"OPEN": "مفتوح", "CLOSING": "جاري الإقفال", "CLOSED": "مقفول"}
+    return {"ok": True, "msg": f"تم تغيير حالة العمرة إلى: {labels[new_status]} ({new_status})", "status": new_status}
+
+
 # ─── الأصناف ومولد الأكواد ───────────────────────────────────────────────────
 
 def generate_smart_code(category_code="TLS", area_code="GEN", tool_code="AGR"):
@@ -599,9 +636,9 @@ def transfer(site_wid: int, item_id: int, qty: float, unit_cost: float, note="",
     if not wh:
         con.close()
         return {"ok": False, "msg": "المستودع الهدف غير موجود."}
-    if wh["status"] == "CLOSED":
+    if wh["status"] in ("CLOSING", "CLOSED"):
         con.close()
-        return {"ok": False, "msg": "هذا المستودع مقفول (CLOSED) ولا يمكن التحويل إليه."}
+        return {"ok": False, "msg": f"المستودع في حالة ({wh['status']}) ولا يمكن تحويل عِدد جديدة إليه."}
 
     cur.execute("SELECT qty FROM stock WHERE warehouse_id=1 AND item_id=?", (item_id,))
     row = cur.fetchone()
@@ -937,4 +974,223 @@ def get_manager_analytics():
         "loss_ratio": round(loss_ratio, 2),
         "type_summary": type_map,
         "factories": [dict(f) for f in factories]
+    }
+
+
+# ─── تقارير إقفال العمرة والفاقد (المرحلة 3) ─────────────────────────────────
+
+def get_overhaul_closing_report(warehouse_id: int) -> dict:
+    """
+    تقرير إقفال العمرة التفصيلي:
+    كل عدة خرجت من الرئيسي للعمرة، واللي رجع، واللي مرجعش، واللي رجع تالف، وقيمة الفاقد بالجنيه.
+    """
+    con = get_db()
+    wh = con.execute("""
+        SELECT w.*, COALESCE(u.full_name, '') AS closed_by_name
+        FROM warehouses w
+        LEFT JOIN users u ON u.id = w.closed_by
+        WHERE w.id = ?
+    """, (warehouse_id,)).fetchone()
+    if not wh:
+        con.close()
+        return None
+
+    rows = con.execute("""
+        SELECT
+            i.id AS item_id, i.code, i.name, i.unit, i.unit_cost, i.category,
+            COALESCE(SUM(CASE WHEN m.type='TRANSFERRED' THEN m.qty ELSE 0 END), 0) AS transferred_qty,
+            COALESCE(SUM(CASE WHEN m.type='TRANSFERRED' THEN m.cost ELSE 0 END), 0) AS transferred_cost,
+            COALESCE(SUM(CASE WHEN m.type='RETURNED' THEN m.qty ELSE 0 END), 0) AS returned_qty,
+            COALESCE(SUM(CASE WHEN m.type='RETURNED' THEN m.cost ELSE 0 END), 0) AS returned_cost,
+            COALESCE(SUM(CASE WHEN m.type='CONSUMED' THEN m.qty ELSE 0 END), 0) AS consumed_qty,
+            COALESCE(SUM(CASE WHEN m.type='CONSUMED' THEN m.cost ELSE 0 END), 0) AS consumed_cost,
+            COALESCE(SUM(CASE WHEN m.type='DAMAGED' THEN m.qty ELSE 0 END), 0) AS damaged_qty,
+            COALESCE(SUM(CASE WHEN m.type='DAMAGED' THEN m.cost ELSE 0 END), 0) AS damaged_cost,
+            COALESCE(SUM(CASE WHEN m.type='LOSS' THEN m.qty ELSE 0 END), 0) AS loss_qty,
+            COALESCE(SUM(CASE WHEN m.type='LOSS' THEN m.cost ELSE 0 END), 0) AS loss_cost
+        FROM movements m
+        JOIN items i ON i.id = m.item_id
+        WHERE m.warehouse_id = ? AND m.is_void = 0
+        GROUP BY i.id
+        ORDER BY i.name
+    """, (warehouse_id,)).fetchall()
+    con.close()
+
+    items_report = []
+    totals = {
+        "transferred_qty": 0.0, "transferred_cost": 0.0,
+        "returned_qty": 0.0, "returned_cost": 0.0,
+        "consumed_qty": 0.0, "consumed_cost": 0.0,
+        "damaged_qty": 0.0, "damaged_cost": 0.0,
+        "loss_qty": 0.0, "loss_cost": 0.0,
+        "unreturned_qty": 0.0, "unreturned_cost": 0.0,
+        "total_loss_value": 0.0,
+    }
+
+    for r in rows:
+        t_qty = float(r["transferred_qty"])
+        ret_qty = float(r["returned_qty"])
+        con_qty = float(r["consumed_qty"])
+        dam_qty = float(r["damaged_qty"])
+        los_qty = float(r["loss_qty"])
+        unret_qty = max(0.0, round(t_qty - ret_qty - con_qty - dam_qty - los_qty, 6))
+
+        unit_cost = float(r["unit_cost"])
+        unret_cost = round(unret_qty * unit_cost, 2)
+        dam_cost = float(r["damaged_cost"])
+        los_cost = float(r["loss_cost"])
+        total_loss_val = round(dam_cost + los_cost + unret_cost, 2)
+
+        entry = {
+            "item_id": r["item_id"],
+            "code": r["code"],
+            "name": r["name"],
+            "unit": r["unit"],
+            "category": r["category"],
+            "unit_cost": unit_cost,
+            "transferred_qty": t_qty,
+            "transferred_cost": float(r["transferred_cost"]),
+            "returned_qty": ret_qty,
+            "returned_cost": float(r["returned_cost"]),
+            "consumed_qty": con_qty,
+            "consumed_cost": float(r["consumed_cost"]),
+            "damaged_qty": dam_qty,
+            "damaged_cost": dam_cost,
+            "loss_qty": los_qty,
+            "loss_cost": los_cost,
+            "unreturned_qty": unret_qty,
+            "unreturned_cost": unret_cost,
+            "total_loss_value": total_loss_val,
+        }
+        items_report.append(entry)
+
+        for k in totals:
+            totals[k] = round(totals[k] + entry[k], 2)
+
+    return {
+        "warehouse": dict(wh),
+        "items": items_report,
+        "totals": totals,
+    }
+
+
+def get_loss_summary_report(factory=None, date_from=None, date_to=None) -> dict:
+    """
+    تجميع الفاقد على 3 مستويات:
+      1) مستوى العمرة (Overhaul / Site Warehouse)
+      2) مستوى المصنع (Factory)
+      3) مستوى الفترة (date_from .. date_to)
+    """
+    con = get_db()
+    wh_query = "SELECT * FROM warehouses WHERE is_main = 0"
+    wh_params = []
+    if factory:
+        wh_query += " AND factory = ?"
+        wh_params.append(factory)
+    wh_query += " ORDER BY overhaul_date DESC, id DESC"
+    warehouses = con.execute(wh_query, wh_params).fetchall()
+
+    all_factories = [
+        r["factory"] for r in con.execute(
+            "SELECT DISTINCT factory FROM warehouses WHERE is_main = 0 ORDER BY factory"
+        ).fetchall()
+    ]
+
+    by_overhaul = []
+    factory_map = {}
+    grand_totals = {
+        "transferred_cost": 0.0,
+        "returned_cost": 0.0,
+        "damaged_cost": 0.0,
+        "loss_cost": 0.0,
+        "unreturned_cost": 0.0,
+        "total_loss_value": 0.0,
+    }
+
+    for w in warehouses:
+        q = """
+            SELECT
+                i.id AS item_id, i.unit_cost,
+                COALESCE(SUM(CASE WHEN m.type='TRANSFERRED' THEN m.qty ELSE 0 END), 0) AS transferred_qty,
+                COALESCE(SUM(CASE WHEN m.type='TRANSFERRED' THEN m.cost ELSE 0 END), 0) AS transferred_cost,
+                COALESCE(SUM(CASE WHEN m.type='RETURNED' THEN m.qty ELSE 0 END), 0) AS returned_qty,
+                COALESCE(SUM(CASE WHEN m.type='RETURNED' THEN m.cost ELSE 0 END), 0) AS returned_cost,
+                COALESCE(SUM(CASE WHEN m.type='CONSUMED' THEN m.qty ELSE 0 END), 0) AS consumed_qty,
+                COALESCE(SUM(CASE WHEN m.type='DAMAGED' THEN m.qty ELSE 0 END), 0) AS damaged_qty,
+                COALESCE(SUM(CASE WHEN m.type='DAMAGED' THEN m.cost ELSE 0 END), 0) AS damaged_cost,
+                COALESCE(SUM(CASE WHEN m.type='LOSS' THEN m.qty ELSE 0 END), 0) AS loss_qty,
+                COALESCE(SUM(CASE WHEN m.type='LOSS' THEN m.cost ELSE 0 END), 0) AS loss_cost
+            FROM movements m
+            JOIN items i ON i.id = m.item_id
+            WHERE m.warehouse_id = ? AND m.is_void = 0
+        """
+        params = [w["id"]]
+        if date_from:
+            q += " AND m.date >= ?"
+            params.append(date_from)
+        if date_to:
+            q += " AND m.date <= ?"
+            params.append(date_to + "T23:59:59+99:99")
+        q += " GROUP BY i.id"
+        item_rows = con.execute(q, params).fetchall()
+
+        if (date_from or date_to) and not item_rows:
+            continue
+
+        ov = {
+            "warehouse_id": w["id"],
+            "warehouse_name": w["name"],
+            "factory": w["factory"],
+            "overhaul_date": w["overhaul_date"],
+            "status": w["status"] or "OPEN",
+            "transferred_cost": 0.0,
+            "returned_cost": 0.0,
+            "damaged_cost": 0.0,
+            "loss_cost": 0.0,
+            "unreturned_cost": 0.0,
+            "total_loss_value": 0.0,
+        }
+        for ir in item_rows:
+            t_qty = float(ir["transferred_qty"])
+            ret_qty = float(ir["returned_qty"])
+            con_qty = float(ir["consumed_qty"])
+            dam_qty = float(ir["damaged_qty"])
+            los_qty = float(ir["loss_qty"])
+            unret_qty = max(0.0, round(t_qty - ret_qty - con_qty - dam_qty - los_qty, 6))
+            unret_cost = round(unret_qty * float(ir["unit_cost"]), 2)
+
+            ov["transferred_cost"] = round(ov["transferred_cost"] + float(ir["transferred_cost"]), 2)
+            ov["returned_cost"] = round(ov["returned_cost"] + float(ir["returned_cost"]), 2)
+            ov["damaged_cost"] = round(ov["damaged_cost"] + float(ir["damaged_cost"]), 2)
+            ov["loss_cost"] = round(ov["loss_cost"] + float(ir["loss_cost"]), 2)
+            ov["unreturned_cost"] = round(ov["unreturned_cost"] + unret_cost, 2)
+
+        ov["total_loss_value"] = round(ov["damaged_cost"] + ov["loss_cost"] + ov["unreturned_cost"], 2)
+        by_overhaul.append(ov)
+
+        f_name = w["factory"]
+        if f_name not in factory_map:
+            factory_map[f_name] = {
+                "factory": f_name,
+                "overhauls_count": 0,
+                "transferred_cost": 0.0,
+                "returned_cost": 0.0,
+                "damaged_cost": 0.0,
+                "loss_cost": 0.0,
+                "unreturned_cost": 0.0,
+                "total_loss_value": 0.0,
+            }
+        fm = factory_map[f_name]
+        fm["overhauls_count"] += 1
+        for k in grand_totals:
+            fm[k] = round(fm[k] + ov[k], 2)
+            grand_totals[k] = round(grand_totals[k] + ov[k], 2)
+
+    con.close()
+    by_factory = sorted(factory_map.values(), key=lambda x: x["total_loss_value"], reverse=True)
+    return {
+        "by_overhaul": by_overhaul,
+        "by_factory": by_factory,
+        "grand_totals": grand_totals,
+        "all_factories": all_factories,
     }

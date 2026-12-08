@@ -1,0 +1,153 @@
+{% extends "base.html" %}
+{% block title %}تقرير الفاقد المجمع – IMPACT WMS{% endblock %}
+{% block page_title %}<i class="bi bi-exclamation-diamond-fill me-2"></i>تقرير الفاقد المجمع (العمرة / المصنع / الفترة){% endblock %}
+
+{% block content %}
+<!-- فلتر المصنع والفترة -->
+<div class="card border-0 shadow-sm mb-4">
+  <div class="card-body">
+    <form method="GET" class="row g-3 align-items-end">
+      <div class="col-md-3">
+        <label class="form-label small fw-bold">المصنع</label>
+        <select name="factory" class="form-select form-select-sm">
+          <option value="">كل المصانع</option>
+          {% for f in data.all_factories %}
+          <option value="{{ f }}" {% if filters.factory == f %}selected{% endif %}>{{ f }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="col-md-3">
+        <label class="form-label small fw-bold">من تاريخ</label>
+        <input type="date" name="from" class="form-control form-control-sm" value="{{ filters.from }}"/>
+      </div>
+      <div class="col-md-3">
+        <label class="form-label small fw-bold">إلى تاريخ</label>
+        <input type="date" name="to" class="form-control form-control-sm" value="{{ filters.to }}"/>
+      </div>
+      <div class="col-auto">
+        <button type="submit" class="btn btn-primary btn-sm"><i class="bi bi-funnel me-1"></i>تصفية</button>
+        <a href="{{ url_for('loss_report') }}" class="btn btn-secondary btn-sm">إعادة تعيين</a>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- إجمالي الفترة -->
+{% set g = data.grand_totals %}
+<div class="row g-3 mb-4">
+  <div class="col-md-3">
+    <div class="card kpi-card p-3">
+      <div class="text-muted small">قيمة التالف</div>
+      <div class="fs-4 fw-bold text-danger">{{ "{:,.2f}".format(g.damaged_cost) }} ج.م</div>
+    </div>
+  </div>
+  <div class="col-md-3">
+    <div class="card kpi-card p-3">
+      <div class="text-muted small">قيمة المفقود المسجل</div>
+      <div class="fs-4 fw-bold" style="color:#8338ec;">{{ "{:,.2f}".format(g.loss_cost) }} ج.م</div>
+    </div>
+  </div>
+  <div class="col-md-3">
+    <div class="card kpi-card p-3">
+      <div class="text-muted small">قيمة غير المرتجع</div>
+      <div class="fs-4 fw-bold text-warning">{{ "{:,.2f}".format(g.unreturned_cost) }} ج.م</div>
+    </div>
+  </div>
+  <div class="col-md-3">
+    <div class="card kpi-card p-3 border border-danger">
+      <div class="text-danger small fw-bold">إجمالي الفاقد للفترة</div>
+      <div class="fs-4 fw-bold text-danger">{{ "{:,.2f}".format(g.total_loss_value) }} ج.م</div>
+    </div>
+  </div>
+</div>
+
+<!-- 1. تجميع على مستوى المصنع -->
+<div class="card border-0 shadow-sm mb-4">
+  <div class="section-header">
+    <i class="bi bi-buildings accent"></i>
+    <strong>تجميع الفاقد على مستوى المصنع</strong>
+  </div>
+  <div class="card-body p-0">
+    <div class="table-responsive">
+      <table class="table table-hover mb-0">
+        <thead>
+          <tr>
+            <th>المصنع</th>
+            <th class="text-center">عدد العمرات</th>
+            <th class="text-center">قيمة المحوّل</th>
+            <th class="text-center">التالف</th>
+            <th class="text-center">المفقود</th>
+            <th class="text-center">غير المرتجع</th>
+            <th class="text-center text-danger">إجمالي الفاقد (ج.م)</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for f in data.by_factory %}
+          <tr>
+            <td class="fw-bold">{{ f.factory }}</td>
+            <td class="text-center">{{ f.overhauls_count }}</td>
+            <td class="text-center text-primary">{{ "{:,.2f}".format(f.transferred_cost) }}</td>
+            <td class="text-center text-danger">{{ "{:,.2f}".format(f.damaged_cost) }}</td>
+            <td class="text-center" style="color:#8338ec;">{{ "{:,.2f}".format(f.loss_cost) }}</td>
+            <td class="text-center text-warning fw-semibold">{{ "{:,.2f}".format(f.unreturned_cost) }}</td>
+            <td class="text-center fw-bold text-danger fs-6">{{ "{:,.2f}".format(f.total_loss_value) }} ج.م</td>
+          </tr>
+          {% else %}
+          <tr><td colspan="7" class="text-center text-muted py-4">لا توجد بيانات فاقد مطابقة للفترة المحددة.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<!-- 2. تجميع على مستوى العمرة -->
+<div class="card border-0 shadow-sm">
+  <div class="section-header">
+    <i class="bi bi-calendar2-check accent"></i>
+    <strong>تجميع الفاقد على مستوى كل عمرة</strong>
+  </div>
+  <div class="card-body p-0">
+    <div class="table-responsive">
+      <table class="table table-hover mb-0">
+        <thead>
+          <tr>
+            <th>المصنع</th>
+            <th>تاريخ العمرة</th>
+            <th>الحالة</th>
+            <th class="text-center">التالف</th>
+            <th class="text-center">المفقود</th>
+            <th class="text-center">غير المرتجع</th>
+            <th class="text-center text-danger">إجمالي الفاقد (ج.م)</th>
+            <th class="text-center">تقرير الإقفال</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for ov in data.by_overhaul %}
+          <tr>
+            <td class="fw-bold">{{ ov.factory }}</td>
+            <td><span class="badge bg-secondary">{{ ov.overhaul_date }}</span></td>
+            <td>
+              {% if ov.status == 'CLOSED' %}<span class="badge bg-secondary">مقفول</span>
+              {% elif ov.status == 'CLOSING' %}<span class="badge bg-warning text-dark">جاري الإقفال</span>
+              {% else %}<span class="badge bg-success">مفتوح</span>{% endif %}
+            </td>
+            <td class="text-center text-danger">{{ "{:,.2f}".format(ov.damaged_cost) }}</td>
+            <td class="text-center" style="color:#8338ec;">{{ "{:,.2f}".format(ov.loss_cost) }}</td>
+            <td class="text-center text-warning fw-semibold">{{ "{:,.2f}".format(ov.unreturned_cost) }}</td>
+            <td class="text-center fw-bold text-danger">{{ "{:,.2f}".format(ov.total_loss_value) }} ج.م</td>
+            <td class="text-center">
+              <a href="{{ url_for('overhaul_closing_report', wid=ov.warehouse_id) }}" class="btn btn-sm btn-outline-primary">
+                <i class="bi bi-file-earmark-text me-1"></i>تقرير الإقفال
+              </a>
+            </td>
+          </tr>
+          {% else %}
+          <tr><td colspan="8" class="text-center text-muted py-4">لا توجد عمرات مطابقة.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+{% endblock %}

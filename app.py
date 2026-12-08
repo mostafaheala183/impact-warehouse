@@ -36,7 +36,11 @@ db.init_db()
 
 PRICE_VIEW_ROLES = ("admin", "manager", "accounts")
 PRICE_EDIT_ROLES = ("admin", "accounts")
-PRICE_KEYS = frozenset({"unit_cost", "cost", "total_value", "total_cost"})
+PRICE_KEYS = frozenset({
+    "unit_cost", "cost", "total_value", "total_cost",
+    "transferred_cost", "returned_cost", "consumed_cost",
+    "damaged_cost", "loss_cost", "unreturned_cost", "total_loss_value",
+})
 
 
 def can_view_prices(role=None):
@@ -648,6 +652,46 @@ def warehouse_edit():
     except Exception as e:
         flash(f"خطأ أثناء تحديث بيانات المستودع: {e}", "danger")
     return redirect(url_for("factory_dashboard", wid=wid))
+
+
+@app.route("/factory/<int:wid>/status", methods=["POST"])
+@login_required(roles=["admin", "manager", "accounts"])
+def factory_set_status(wid):
+    new_status = request.form.get("status", "").upper()
+    res = db.set_warehouse_status(wid, new_status, user_id=session.get("user_id"))
+    if res["ok"]:
+        flash(f"✅ {res['msg']}", "success")
+        if new_status == "CLOSED":
+            return redirect(url_for("overhaul_closing_report", wid=wid))
+    else:
+        flash(f"❌ {res['msg']}", "danger")
+    return redirect(url_for("factory_dashboard", wid=wid))
+
+
+@app.route("/factory/<int:wid>/closing-report")
+@login_required()
+def overhaul_closing_report(wid):
+    report = db.get_overhaul_closing_report(wid)
+    if not report:
+        flash("المستودع غير موجود.", "danger")
+        return redirect(url_for("index"))
+    if not can_view_prices():
+        report = strip_prices(report)
+    return render_template("closing_report.html", report=report)
+
+
+@app.route("/reports/loss")
+@login_required(roles=["admin", "manager", "accounts"])
+def loss_report():
+    factory = request.args.get("factory", "").strip() or None
+    date_from = request.args.get("from", "").strip() or None
+    date_to = request.args.get("to", "").strip() or None
+    data = db.get_loss_summary_report(factory=factory, date_from=date_from, date_to=date_to)
+    return render_template(
+        "loss_report.html",
+        data=data,
+        filters={"factory": factory or "", "from": date_from or "", "to": date_to or ""}
+    )
 
 
 @app.route("/factory/<int:wid>")
