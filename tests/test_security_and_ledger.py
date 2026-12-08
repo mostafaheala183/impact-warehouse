@@ -1270,6 +1270,26 @@ class ImpactWMSTestCase(unittest.TestCase):
         self.assertTrue(self.db.cancel_purchase_invoice_receipt(pid, "إلغاء فاتورة قديمة", user_id=1)["ok"])
         self.assertEqual(self.db.get_purchase_invoice(pid)["status"], "draft")
 
+    # ── دفعة صغيرة (3): كمية أو سعر غير رقمي في /purchase-invoices/add يرجع 400 ──
+    def test_smallfix_item3_invalid_qty_or_price_returns_400(self):
+        self.db.add_item("INV400-1", "صاروخ", "قطعة", 100.0, "TLS", 2, "A-1", "عام")
+        sup_id = self.db.add_supplier("SUP-400", "مورد")
+        tok = self._login_as("accounts", username="accounts", user_id=3)
+
+        r_bad_qty = self.client.post("/purchase-invoices/add", data={
+            "csrf_token": tok, "supplier_invoice_no": "B-1", "supplier_id": sup_id,
+            "warehouse_id": 1, "invoice_date": "2026-12-05",
+            "item_id[]": ["1"], "qty[]": ["abc"], "unit_cost[]": ["100"]
+        })
+        self.assertEqual(r_bad_qty.status_code, 400)
+
+        r_bad_cost = self.client.post("/purchase-invoices/add", data={
+            "csrf_token": tok, "supplier_invoice_no": "B-2", "supplier_id": sup_id,
+            "warehouse_id": 1, "invoice_date": "2026-12-05",
+            "item_id[]": ["1"], "qty[]": ["5"], "unit_cost[]": ["not-a-number"]
+        })
+        self.assertEqual(r_bad_cost.status_code, 400)
+
 
 if __name__ == "__main__":
     unittest.main()

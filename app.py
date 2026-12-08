@@ -1215,9 +1215,20 @@ def _parse_invoice_lines_from_form():
     for idx, raw_iid in enumerate(item_ids):
         if not str(raw_iid).strip():
             continue
-        iid = int(raw_iid)
-        qty = float(qtys[idx]) if idx < len(qtys) and str(qtys[idx]).strip() else 0.0
-        uc = float(costs[idx]) if idx < len(costs) and str(costs[idx]).strip() else 0.0
+        try:
+            iid = int(str(raw_iid).strip())
+        except ValueError:
+            abort(400, description="معرف الصنف غير صالح (يجب أن يكون رقماً).")
+        raw_q = qtys[idx] if idx < len(qtys) else ""
+        try:
+            qty = float(str(raw_q).strip()) if str(raw_q).strip() else 0.0
+        except ValueError:
+            abort(400, description="الكمية المدخلة في الفاتورة غير صالحة (يجب أن تكون رقماً).")
+        raw_c = costs[idx] if idx < len(costs) else ""
+        try:
+            uc = float(str(raw_c).strip()) if str(raw_c).strip() else 0.0
+        except ValueError:
+            abort(400, description="سعر الوحدة المدخل في الفاتورة غير صالح (يجب أن يكون رقماً).")
         lines.append({"item_id": iid, "qty": qty, "unit_cost": uc})
     return lines
 
@@ -1260,13 +1271,18 @@ def purchase_invoices_page():
 @login_required()
 def purchase_invoices_add():
     _require_purchase_manager()
-    warehouse_id = int(request.form.get("warehouse_id"))
+    raw_wid = (request.form.get("warehouse_id") or "").strip()
+    raw_sid = (request.form.get("supplier_id") or "").strip()
+    if not raw_wid.isdigit() or not raw_sid.isdigit():
+        abort(400, description="المستودع والمورد حقول إجبارية ويجب أن تكون أرقاماً صالحة.")
+    warehouse_id = int(raw_wid)
+    supplier_id = int(raw_sid)
     require_warehouse_access(warehouse_id)
     lines = _parse_invoice_lines_from_form()
     try:
         pid = db.create_purchase_invoice(
             supplier_invoice_no=request.form.get("supplier_invoice_no", ""),
-            supplier_id=int(request.form.get("supplier_id")),
+            supplier_id=supplier_id,
             warehouse_id=warehouse_id,
             invoice_date=request.form.get("invoice_date", ""),
             lines=lines,
