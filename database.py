@@ -204,12 +204,17 @@ def init_db():
 # ─── المستخدمين وإدارة الصلاحيات ──────────────────────────────────────────
 
 def find_users_with_default_passwords():
-    """فحص جميع المستخدمين للتأكد من عدم بقاء أي مستخدم على كلمة مرور افتراضية"""
+    """
+    فحص المستخدمين الذين ما زالوا على كلمة مرور افتراضية بدون تفعيل إجبار التغيير (must_change_password=0).
+    الحسابات التي عليها must_change_password=1 تُجبر على التغيير عند أول دخول فلا تمنع إقلاع النظام.
+    """
     con = get_db()
-    rows = con.execute("SELECT id, username, password_hash FROM users").fetchall()
+    rows = con.execute("SELECT id, username, password_hash, must_change_password FROM users").fetchall()
     con.close()
     offending = []
     for r in rows:
+        if r["must_change_password"]:
+            continue
         for default_pw in FORBIDDEN_DEFAULT_PASSWORDS:
             if check_password_hash(r["password_hash"], default_pw):
                 offending.append(r["username"])
@@ -218,14 +223,14 @@ def find_users_with_default_passwords():
 
 
 def assert_no_default_passwords():
-    """منع إقلاع النظام إذا كان أي مستخدم لا يزال يستخدم كلمة مرور افتراضية"""
+    """منع إقلاع النظام إذا كان أي مستخدم على كلمة مرور افتراضية بدون must_change_password=1"""
     offending = find_users_with_default_passwords()
     if offending:
         users_list = ", ".join(offending)
         raise RuntimeError(
-            f"[SECURITY BOOT BLOCK] لا يمكن تشغيل النظام! المستخدمون التاليون ما زالوا على كلمات مرور افتراضية "
-            f"(admin123/manager123/accounts123/keeper123): {users_list}. "
-            f"قم بتغيير كلمات المرور أولاً قبل التشغيل."
+            f"[SECURITY BOOT BLOCK] لا يمكن تشغيل النظام! المستخدمون التاليون على كلمات مرور افتراضية "
+            f"مع must_change_password=0: {users_list}. "
+            f"استخدم `python set_password.py <username>` لتغيير كلمة المرور أولاً."
         )
 
 

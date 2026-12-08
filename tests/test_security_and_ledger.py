@@ -319,19 +319,44 @@ class ImpactWMSTestCase(unittest.TestCase):
         self.db.set_warehouse_status(w1, "CLOSED", user_id=1)
         self.assertFalse(self.db.adjust_stock(w1, 1, 7, reason="محاولة بعد الإقفال")["ok"])
 
-    # ── 3.5.3 منع الإقلاع بالباسوردات الافتراضية + Rate Limit على /login ────
+    # ── 3.5.3 / 3.5ب.1 إقلاع داتابيز جديدة + set_password.py + Rate Limit ───
     def test_item3_boot_guard_and_login_rate_limit(self):
-        # 1) يجب أن يرفض الإقلاع طالما يوجد مستخدم على باسورد افتراضي
-        with self.assertRaises(RuntimeError) as ctx:
-            self.app_mod.run_startup_security_checks()
-        self.assertIn("admin", str(ctx.exception))
+        import set_password
 
-        # 2) بعد تغيير كل الباسوردات الافتراضية، يقلع النظام بنجاح
-        for u in self.db.get_all_users():
-            self.db.update_user_password(u["id"], f"Strong_{u['username']}_2026!", must_change_password=0)
-        self.app_mod.run_startup_security_checks()
+        # 1) داتابيز جديدة: الحسابات الافتراضية عليها must_change_password=1 -> النظام يقلع عادي
+        old_sk = os.environ.get("SECRET_KEY")
+        os.environ["SECRET_KEY"] = "test-strong-secret-key-for-boot-check-2026"
+        try:
+            self.app_mod.run_startup_security_checks()
+
+            # أول دخول لحساب افتراضي يجبر التغيير إلى /change-password
+            r_page = self.client.get("/login")
+            tok = re.search(r'name="csrf_token" value="([^"]+)"', r_page.data.decode("utf-8")).group(1)
+            r_first = self.client.post("/login", data={"username": "admin", "password": "admin123", "csrf_token": tok})
+            self.assertEqual(r_first.status_code, 302)
+            self.assertIn("/change-password", r_first.headers["Location"])
+
+            # لو حساب عليه باسورد افتراضي ومعه must_change_password=0 -> حارس الإقلاع يرفض!
+            con = self.db.get_db()
+            con.execute("UPDATE users SET must_change_password=0 WHERE username='admin'")
+            con.commit()
+            con.close()
+            with self.assertRaises(RuntimeError) as ctx:
+                self.app_mod.run_startup_security_checks()
+            self.assertIn("admin", str(ctx.exception))
+
+            # استعادة/تغيير الباسورد عبر set_password.py يحل المشكلة ويمكّن الإقلاع
+            res_cli = set_password.set_user_password_cli("admin", "Strong_admin_2026!")
+            self.assertTrue(res_cli["ok"])
+            self.app_mod.run_startup_security_checks()
+        finally:
+            if old_sk is not None:
+                os.environ["SECRET_KEY"] = old_sk
+            else:
+                os.environ.pop("SECRET_KEY", None)
 
         # 3) Rate Limit على /login: 5 محاولات فاشلة -> 429 قفل 15 دقيقة
+        self.client.get("/logout")
         r_page = self.client.get("/login")
         tok = re.search(r'name="csrf_token" value="([^"]+)"', r_page.data.decode("utf-8")).group(1)
         for i in range(4):
@@ -339,7 +364,6 @@ class ImpactWMSTestCase(unittest.TestCase):
             self.assertEqual(r.status_code, 200)
         r5 = self.client.post("/login", data={"username": "admin", "password": "wrong", "csrf_token": tok})
         self.assertEqual(r5.status_code, 429)
-        # المحاولة السادسة حتى بكلمة سر صحيحة تظل مقفولة (429)
         r6 = self.client.post("/login", data={"username": "admin", "password": "Strong_admin_2026!", "csrf_token": tok})
         self.assertEqual(r6.status_code, 429)
 
