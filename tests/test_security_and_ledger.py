@@ -1114,6 +1114,32 @@ class ImpactWMSTestCase(unittest.TestCase):
         self.assertEqual(rep_after["by_overhaul"][0]["opening_qty"], 15.0)
         self.assertEqual(rep_after["by_overhaul"][0]["opening_cost"], 7500.0)
 
+    # ── دفعة تصليح قبل المرحلة 5 (3): 400 عند نقص warehouse_id ورسالة القفل الدقيقة ──
+    def test_fix_item3_missing_warehouse_id_400_and_accurate_lock_messages(self):
+        # 1) /opening-inventory بدون warehouse_id يرجع 400 مش 500
+        tok = self._login_as("admin", username="admin", user_id=1)
+        r_missing = self.client.post("/opening-inventory", data={"csrf_token": tok, "item_id": "1", "qty": "5", "reason": "تجربة"})
+        self.assertEqual(r_missing.status_code, 400)
+
+        # 2) رسالة القفل الحقيقية لعداد اليوزر العالمي (20 محاولة) مش "5 محاولات"
+        self.client.get("/logout")
+        r_page = self.client.get("/login")
+        ltok = re.search(r'name="csrf_token" value="([^"]+)"', r_page.data.decode("utf-8")).group(1)
+        for i in range(1, 20):
+            self.client.post("/login", data={"username": "admin", "password": "bad", "csrf_token": ltok}, headers={"X-Forwarded-For": f"10.55.0.{i}"})
+        r20 = self.client.post("/login", data={"username": "admin", "password": "bad", "csrf_token": ltok}, headers={"X-Forwarded-For": "10.55.0.20"})
+        self.assertEqual(r20.status_code, 429)
+        body20 = r20.data.decode("utf-8")
+        self.assertIn("20 محاولة", body20)
+        self.assertNotIn("5 محاولات", body20)
+
+        # 3) رسالة القفل الحقيقية لعداد الـ IP (50 محاولة)
+        for i in range(1, 50):
+            self.db.record_login_failure("10.99.99.99", f"fakeuser{i}")
+        r50 = self.client.post("/login", data={"username": "fakeuser50", "password": "bad", "csrf_token": ltok}, headers={"X-Forwarded-For": "10.99.99.99"})
+        self.assertEqual(r50.status_code, 429)
+        self.assertIn("50 محاولة", r50.data.decode("utf-8"))
+
 
 if __name__ == "__main__":
     unittest.main()

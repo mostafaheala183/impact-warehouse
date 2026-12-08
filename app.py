@@ -251,6 +251,16 @@ def login_required(roles=None):
 # AUTHENTICATION (الوحيد المفتوح بدون تسجيل دخول هو /login)
 # ═══════════════════════════════════════════════════════════════════════════════
 
+def _format_lockout_message(lock_info: dict) -> str:
+    mins = max(1, (int(lock_info["remaining"]) + 59) // 60)
+    reason = lock_info.get("reason")
+    if reason == "user_global":
+        return f"⛔ تم قفل هذا الحساب لمدة {mins} دقيقة بعد تجاوز 20 محاولة فاشلة من عناوين IP متعددة."
+    if reason == "ip":
+        return f"⛔ تم قفل الدخول من هذه الشبكة (IP) لمدة {mins} دقيقة بعد تجاوز 50 محاولة فاشلة."
+    return f"⛔ تم قفل تسجيل الدخول لهذا الحساب لمدة {mins} دقيقة بعد تجاوز 5 محاولات فاشلة."
+
+
 @app.route("/login", methods=["GET", "POST"])
 def login():
     if request.method == "POST":
@@ -258,10 +268,9 @@ def login():
         password = request.form.get("password", "")
         client_ip = get_client_ip()
 
-        remaining = db.check_login_lockout(client_ip, username)
-        if remaining > 0:
-            mins = max(1, (remaining + 59) // 60)
-            flash(f"⛔ تم قفل تسجيل الدخول مؤقتاً بعد 5 محاولات فاشلة. يرجى المحاولة بعد {mins} دقيقة.", "danger")
+        lock_info = db.check_login_lockout_info(client_ip, username)
+        if lock_info["remaining"] > 0:
+            flash(_format_lockout_message(lock_info), "danger")
             return render_template("login.html"), 429
 
         user = db.authenticate_user(username, password)
@@ -289,9 +298,9 @@ def login():
                 return redirect(url_for("storekeeper_dashboard"))
             return redirect(url_for("index"))
         else:
-            remaining = db.record_login_failure(client_ip, username)
-            if remaining > 0:
-                flash("⛔ تم تجاوز الحد الأقصى (5 محاولات فاشلة). تم قفل تسجيل الدخول لمدة 15 دقيقة.", "danger")
+            fail_info = db.record_login_failure_info(client_ip, username)
+            if fail_info["remaining"] > 0:
+                flash(_format_lockout_message(fail_info), "danger")
                 return render_template("login.html"), 429
             flash("اسم المستخدم أو كلمة المرور غير صحيحة.", "danger")
     return render_template("login.html")
@@ -979,14 +988,26 @@ def opening_page():
 @app.route("/opening-inventory", methods=["POST"])
 @login_required(roles=["admin", "manager", "accounts", "storekeeper"])
 def opening_inventory():
-    warehouse_id = int(request.form.get("warehouse_id"))
+    raw_wid = (request.form.get("warehouse_id") or "").strip()
+    if not raw_wid or not raw_wid.isdigit():
+        flash("❌ يجب تحديد المستودع الفرعي (warehouse_id مطلوب).", "danger")
+        return redirect(url_for("opening_page")), 400
+    warehouse_id = int(raw_wid)
     if warehouse_id == 1:
         flash("❌ ممنوع تسجيل جرد افتتاحي على المستودع الرئيسي (IMPACT HQ) لأي دور.", "danger")
         return redirect(url_for("opening_page")), 400
     require_warehouse_access(warehouse_id)
 
-    item_id = int(request.form.get("item_id"))
-    qty = float(request.form.get("qty", 0))
+    raw_iid = (request.form.get("item_id") or "").strip()
+    if not raw_iid or not raw_iid.isdigit():
+        flash("❌ يجب اختيار الصنف (item_id مطلوب).", "danger")
+        return redirect(url_for("opening_page", wid=warehouse_id)), 400
+    item_id = int(raw_iid)
+    try:
+        qty = float(request.form.get("qty", 0))
+    except ValueError:
+        flash("❌ الكمية المدخلة غير صالحة.", "danger")
+        return redirect(url_for("opening_page", wid=warehouse_id)), 400
     reason = (request.form.get("reason") or request.form.get("note") or "").strip()
     ref_no = request.form.get("ref_no", "").strip()
     doc_date = request.form.get("doc_date", "").strip() or None

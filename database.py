@@ -302,33 +302,43 @@ def _login_keys(ip: str, username: str):
     clean_user = (username or "").strip().lower()
     keys = []
     if clean_user:
-        keys.append((f"user:{clean_ip}:{clean_user}", LOGIN_USER_MAX_ATTEMPTS))
-        keys.append((f"user_global:{clean_user}", LOGIN_USERNAME_GLOBAL_MAX_ATTEMPTS))
-    keys.append((f"ip:{clean_ip}", LOGIN_IP_MAX_ATTEMPTS))
+        keys.append((f"user:{clean_ip}:{clean_user}", LOGIN_USER_MAX_ATTEMPTS, "user_ip"))
+        keys.append((f"user_global:{clean_user}", LOGIN_USERNAME_GLOBAL_MAX_ATTEMPTS, "user_global"))
+    keys.append((f"ip:{clean_ip}", LOGIN_IP_MAX_ATTEMPTS, "ip"))
     return keys
+
+
+def check_login_lockout_info(ip: str, username: str) -> dict:
+    """إرجاع تفاصيل القفل النشط: الثواني المتبقية والسبب الحقيقي (user_ip / user_global / ip)"""
+    now = time.time()
+    con = get_db()
+    best_remaining = 0
+    best_reason = None
+    for key, _, reason_code in _login_keys(ip, username):
+        row = con.execute("SELECT locked_until FROM login_attempts WHERE attempt_key=?", (key,)).fetchone()
+        if row and row["locked_until"] > now:
+            rem = int(row["locked_until"] - now)
+            if rem > best_remaining:
+                best_remaining = rem
+                best_reason = reason_code
+    con.close()
+    return {"remaining": best_remaining, "reason": best_reason}
 
 
 def check_login_lockout(ip: str, username: str) -> int:
     """إرجاع عدد الثواني المتبقية للقفل (0 إذا لم يكن مقفولاً)"""
-    now = time.time()
-    con = get_db()
-    remaining = 0
-    for key, _ in _login_keys(ip, username):
-        row = con.execute("SELECT locked_until FROM login_attempts WHERE attempt_key=?", (key,)).fetchone()
-        if row and row["locked_until"] > now:
-            remaining = max(remaining, int(row["locked_until"] - now))
-    con.close()
-    return remaining
+    return check_login_lockout_info(ip, username)["remaining"]
 
 
-def record_login_failure(ip: str, username: str) -> int:
-    """تسجيل محاولة دخول فاشلة في SQLite على 3 عدادات: (username+IP=5)، (username من أي IP=20 في 15د)، (IP=50)"""
+def record_login_failure_info(ip: str, username: str) -> dict:
+    """تسجيل محاولة دخول فاشلة في SQLite على 3 عدادات وإرجاع تفاصيل القفل والسبب الحقيقي"""
     now = time.time()
     now_iso = cairo_now_iso()
     con = get_db()
     cur = con.cursor()
-    remaining = 0
-    for key, max_attempts in _login_keys(ip, username):
+    best_remaining = 0
+    best_reason = None
+    for key, max_attempts, reason_code in _login_keys(ip, username):
         row = cur.execute(
             "SELECT fail_count, window_start, locked_until FROM login_attempts WHERE attempt_key=?",
             (key,)
@@ -337,7 +347,6 @@ def record_login_failure(ip: str, username: str) -> int:
             count = row["fail_count"]
             win_start = row["window_start"] or now
             locked_until = row["locked_until"]
-            # إعادة تصفير النافذة إذا انتهت الـ 15 دقيقة بدون قفل نشط
             if locked_until <= now and (count >= max_attempts or (now - win_start) > LOGIN_LOCKOUT_SECONDS):
                 count = 0
                 win_start = now
@@ -350,7 +359,10 @@ def record_login_failure(ip: str, username: str) -> int:
         count += 1
         if count >= max_attempts:
             locked_until = now + LOGIN_LOCKOUT_SECONDS
-            remaining = max(remaining, int(locked_until - now))
+            rem = int(locked_until - now)
+            if rem > best_remaining:
+                best_remaining = rem
+                best_reason = reason_code
 
         cur.execute(
             """
@@ -366,7 +378,11 @@ def record_login_failure(ip: str, username: str) -> int:
         )
     con.commit()
     con.close()
-    return remaining
+    return {"remaining": best_remaining, "reason": best_reason}
+
+
+def record_login_failure(ip: str, username: str) -> int:
+    return record_login_failure_info(ip, username)["remaining"]
 
 
 def clear_login_failures(ip: str, username: str):
