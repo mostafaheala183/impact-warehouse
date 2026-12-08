@@ -116,7 +116,7 @@ def inject_global_data():
 
     return {
         "sidebar_warehouses": sidebar_wh,
-        "now": datetime.now().strftime("%Y-%m-%d %H:%M"),
+        "now": db.cairo_now().strftime("%Y-%m-%d %H:%M"),
         "current_user": current_user,
         "low_stock_alerts": alerts,
         "can_view_prices": view_prices,
@@ -359,7 +359,10 @@ def storekeeper_adjust():
     note = request.form.get("note", "تسوية جردية")
     ref_no = request.form.get("ref_no", "AUDIT-" + datetime.now().strftime("%Y%m%d"))
 
-    res = db.adjust_stock(warehouse_id, item_id, actual_qty, note, ref_no)
+    res = db.adjust_stock(
+        warehouse_id, item_id, actual_qty, note, ref_no,
+        user_id=session.get("user_id"), reason=note
+    )
     if res["ok"]:
         flash(f"✅ {res['msg']}", "success")
     else:
@@ -532,7 +535,11 @@ def receive_stock():
     if qty <= 0:
         flash("الكمية يجب أن تكون أكبر من صفر.", "danger")
         return redirect(url_for("items_page"))
-    db.add_to_main_stock(item_id, qty, ref_no)
+    db.add_to_main_stock(
+        item_id, qty, ref_no,
+        user_id=session.get("user_id"),
+        reason=request.form.get("reason", "استلام في المستودع الرئيسي")
+    )
     flash(f"✅ تم استلام {qty} وحدة في المستودع الرئيسي بنجاح.", "success")
     return redirect(url_for("items_page"))
 
@@ -575,11 +582,12 @@ def items_edit():
 @app.route("/items/delete/<int:iid>", methods=["POST"])
 @login_required(roles=["admin"])
 def items_delete(iid):
+    reason = request.form.get("reason", "إيقاف / أرشفة الصنف من المستودع").strip() or "إيقاف الصنف"
     try:
-        db.delete_item(iid)
-        flash("🗑️ تم حذف الصنف وكافة سجلاته نهائياً من المستودع.", "info")
+        res = db.void_item(iid, reason=reason, user_id=session.get("user_id"))
+        flash(f"🗂️ {res['msg']}", "info")
     except Exception as e:
-        flash(f"خطأ أثناء الحذف: {e}", "danger")
+        flash(f"خطأ أثناء إيقاف الصنف: {e}", "danger")
     return redirect(url_for("items_page"))
 
 
@@ -590,7 +598,7 @@ def items_set_qty():
     new_qty = float(request.form.get("new_qty", 0))
     note = request.form.get("note", "تعديل رصيد مباشر")
     try:
-        db.set_main_stock_qty(item_id, new_qty, note)
+        db.set_main_stock_qty(item_id, new_qty, note, user_id=session.get("user_id"), reason=note)
         flash(f"✅ تم تعديل رصيد الصنف بنجاح إلى: {new_qty}", "success")
     except Exception as e:
         flash(f"خطأ أثناء تعديل الرصيد: {e}", "danger")
@@ -600,15 +608,32 @@ def items_set_qty():
 @app.route("/warehouse/delete/<int:wid>", methods=["POST"])
 @login_required(roles=["admin"])
 def warehouse_delete(wid):
-    if wid == 1:
-        flash("❌ لا يمكن حذف المستودع الرئيسي (IMPACT HQ).", "danger")
-        return redirect(url_for("index"))
-    try:
-        db.delete_warehouse(wid)
-        flash("🗑️ تم حذف المستودع الفرعي وكافة سجلاته بنجاح.", "info")
-    except Exception as e:
-        flash(f"خطأ أثناء حذف المستودع: {e}", "danger")
-    return redirect(url_for("index"))
+    flash("⛔ ممنوع حذف المستودعات حفاظاً على سجل الحركات والتدقيق. يمكنك إقفال العمرة بدلاً من الحذف.", "warning")
+    return redirect(url_for("factory_dashboard", wid=wid) if wid != 1 else url_for("index"))
+
+
+@app.route("/movements/void/<int:mid>", methods=["POST"])
+@login_required(roles=["admin", "manager", "accounts"])
+def void_movement_route(mid):
+    reason = request.form.get("void_reason", "").strip()
+    res = db.void_movement(mid, reason, user_id=session.get("user_id"))
+    if res["ok"]:
+        flash(f"✅ {res['msg']}", "warning")
+    else:
+        flash(f"❌ {res['msg']}", "danger")
+    return redirect(request.referrer or url_for("movement_log"))
+
+
+@app.route("/admin/rebuild-stock", methods=["POST"])
+@login_required(roles=["admin"])
+def admin_rebuild_stock():
+    res = db.rebuild_stock()
+    flash(
+        f"✅ تم إعادة بناء جدول الأرصدة من السجل بنجاح "
+        f"({res['rows_written']} رصيد من {res['movements_processed']} حركة فعالة).",
+        "success"
+    )
+    return redirect(url_for("admin_dashboard"))
 
 
 @app.route("/warehouse/edit", methods=["POST"])
@@ -675,7 +700,10 @@ def transfer():
         flash("الكمية يجب أن تكون أكبر من صفر.", "danger")
         return redirect(url_for("factory_dashboard", wid=site_wid))
 
-    res = db.transfer(site_wid, item_id, qty, unit_cost, note, ref_no)
+    res = db.transfer(
+        site_wid, item_id, qty, unit_cost, note, ref_no,
+        user_id=session.get("user_id"), reason=request.form.get("reason", note)
+    )
     if res["ok"]:
         flash(f"✅ {res['msg']} (رقم الحركة: #{res.get('movement_id')})", "success")
     else:
@@ -708,7 +736,10 @@ def movement():
         flash("الكمية يجب أن تكون أكبر من صفر.", "danger")
         return redirect(url_for("factory_dashboard", wid=warehouse_id))
 
-    res = db.record_movement(warehouse_id, item_id, mtype, qty, unit_cost, note, ref_no)
+    res = db.record_movement(
+        warehouse_id, item_id, mtype, qty, unit_cost, note, ref_no,
+        user_id=session.get("user_id"), reason=request.form.get("reason", note)
+    )
     if res["ok"]:
         flash(f"✅ {res['msg']} (رقم الحركة: #{res.get('movement_id')})", "success")
     else:
@@ -780,7 +811,7 @@ def health():
     return jsonify({
         "status": "healthy",
         "service": "IMPACT WMS",
-        "timestamp": datetime.now().isoformat()
+        "timestamp": db.cairo_now_iso()
     }), 200
 
 

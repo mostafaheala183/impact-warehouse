@@ -1,24 +1,50 @@
 """
 IMPACT Warehouse System - Database Layer
 Rule: Factory = Overhaul = Site Warehouse = Separate Account
-Enhanced with Users, Role Management, Inventory Audit & Adjustments
+Ledger-first architecture: movements is the single source of truth; stock is a rebuildable cache.
 """
 
 import os
 import sqlite3
-from datetime import datetime
+import uuid
+from datetime import datetime, timezone, timedelta
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from werkzeug.security import generate_password_hash, check_password_hash
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DB = os.environ.get("IMPACT_DB_PATH", os.path.join(BASE_DIR, "impact_warehouse.db"))
 
+VALID_ROLES = ("admin", "manager", "accounts", "storekeeper")
+
+IN_MOVEMENT_TYPES = ("RECEIVED", "TRANSFERRED", "RETURN_IN")
+OUT_MOVEMENT_TYPES = ("TRANSFER_OUT", "RETURNED", "CONSUMED", "DAMAGED", "LOSS")
+
+
+def cairo_now():
+    """الوقت الحالي بتوقيت القاهرة Africa/Cairo"""
+    try:
+        return datetime.now(ZoneInfo("Africa/Cairo"))
+    except ZoneInfoNotFoundError:
+        return datetime.now(timezone(timedelta(hours=2)))
+
+
+def cairo_now_iso():
+    return cairo_now().isoformat(timespec="seconds")
+
 
 def get_db():
-    con = sqlite3.connect(DB, timeout=30.0)
+    db_path = os.environ.get("IMPACT_DB_PATH", DB)
+    con = sqlite3.connect(db_path, timeout=30.0)
     con.row_factory = sqlite3.Row
     con.execute("PRAGMA journal_mode=WAL;")
     con.execute("PRAGMA busy_timeout=5000;")
     return con
+
+
+def _generate_doc_no(prefix):
+    ts = cairo_now().strftime("%Y%m%d%H%M%S")
+    rand = uuid.uuid4().hex[:4].upper()
+    return f"{prefix}-{ts}-{rand}"
 
 
 def init_db():
@@ -33,20 +59,27 @@ def init_db():
             factory       TEXT NOT NULL,
             overhaul_date TEXT NOT NULL DEFAULT '',
             is_main       INTEGER NOT NULL DEFAULT 0,
+            status        TEXT NOT NULL DEFAULT 'OPEN', -- OPEN | CLOSING | CLOSED
+            closed_at     TEXT,
+            closed_by     INTEGER,
             created_at    TEXT NOT NULL DEFAULT (datetime('now'))
         );
 
         CREATE TABLE IF NOT EXISTS items (
-            id            INTEGER PRIMARY KEY AUTOINCREMENT,
-            code          TEXT UNIQUE NOT NULL,
-            name          TEXT NOT NULL,
-            unit          TEXT NOT NULL,
-            unit_cost     REAL NOT NULL DEFAULT 0,
-            category      TEXT NOT NULL DEFAULT 'General',
-            min_alert_qty REAL NOT NULL DEFAULT 10,
+            id             INTEGER PRIMARY KEY AUTOINCREMENT,
+            code           TEXT UNIQUE NOT NULL,
+            name           TEXT NOT NULL,
+            unit           TEXT NOT NULL,
+            unit_cost      REAL NOT NULL DEFAULT 0,
+            category       TEXT NOT NULL DEFAULT 'General',
+            min_alert_qty  REAL NOT NULL DEFAULT 10,
             shelf_location TEXT NOT NULL DEFAULT '',
             cement_area    TEXT NOT NULL DEFAULT 'عام لكل الخطوط',
-            created_at    TEXT NOT NULL DEFAULT (datetime('now'))
+            is_active      INTEGER NOT NULL DEFAULT 1,
+            void_reason    TEXT NOT NULL DEFAULT '',
+            voided_by      INTEGER,
+            voided_at      TEXT,
+            created_at     TEXT NOT NULL DEFAULT (datetime('now'))
         );
 
         CREATE TABLE IF NOT EXISTS stock (
@@ -62,15 +95,24 @@ def init_db():
             id           INTEGER PRIMARY KEY AUTOINCREMENT,
             warehouse_id INTEGER NOT NULL,
             item_id      INTEGER NOT NULL,
-            type         TEXT    NOT NULL,   -- TRANSFERRED|RETURNED|CONSUMED|DAMAGED|LOSS|RECEIVED|ADJUSTMENT
+            type         TEXT    NOT NULL,   -- TRANSFERRED|TRANSFER_OUT|RETURNED|RETURN_IN|CONSUMED|DAMAGED|LOSS|RECEIVED|ADJUSTMENT
+            direction    TEXT    NOT NULL DEFAULT 'IN', -- IN | OUT
+            doc_no       TEXT    NOT NULL DEFAULT '',
             qty          REAL    NOT NULL,
             cost         REAL    NOT NULL DEFAULT 0,
             unit_cost    REAL    NOT NULL DEFAULT 0,
             date         TEXT    NOT NULL,
             note         TEXT    NOT NULL DEFAULT '',
+            reason       TEXT    NOT NULL DEFAULT '',
             ref_no       TEXT    NOT NULL DEFAULT '',
+            user_id      INTEGER,
+            is_void      INTEGER NOT NULL DEFAULT 0,
+            void_reason  TEXT    NOT NULL DEFAULT '',
+            voided_by    INTEGER,
+            voided_at    TEXT,
             FOREIGN KEY (warehouse_id) REFERENCES warehouses(id),
-            FOREIGN KEY (item_id)      REFERENCES items(id)
+            FOREIGN KEY (item_id)      REFERENCES items(id),
+            FOREIGN KEY (user_id)      REFERENCES users(id)
         );
 
         CREATE TABLE IF NOT EXISTS users (
@@ -84,26 +126,38 @@ def init_db():
         );
     """)
 
-    # إضافة الأعمدة الجديدة إذا كانت قاعدة البيانات سابقة
-    for col_def in [
-        ("min_alert_qty", "REAL NOT NULL DEFAULT 10"),
-        ("shelf_location", "TEXT NOT NULL DEFAULT ''"),
-        ("cement_area", "TEXT NOT NULL DEFAULT 'عام لكل الخطوط'")
-    ]:
+    # ترقية الجداول القديمة بأمان
+    migrations = [
+        ("items", "min_alert_qty", "REAL NOT NULL DEFAULT 10"),
+        ("items", "shelf_location", "TEXT NOT NULL DEFAULT ''"),
+        ("items", "cement_area", "TEXT NOT NULL DEFAULT 'عام لكل الخطوط'"),
+        ("items", "is_active", "INTEGER NOT NULL DEFAULT 1"),
+        ("items", "void_reason", "TEXT NOT NULL DEFAULT ''"),
+        ("items", "voided_by", "INTEGER"),
+        ("items", "voided_at", "TEXT"),
+        ("users", "must_change_password", "INTEGER NOT NULL DEFAULT 0"),
+        ("warehouses", "status", "TEXT NOT NULL DEFAULT 'OPEN'"),
+        ("warehouses", "closed_at", "TEXT"),
+        ("warehouses", "closed_by", "INTEGER"),
+        ("movements", "direction", "TEXT NOT NULL DEFAULT 'IN'"),
+        ("movements", "doc_no", "TEXT NOT NULL DEFAULT ''"),
+        ("movements", "reason", "TEXT NOT NULL DEFAULT ''"),
+        ("movements", "user_id", "INTEGER"),
+        ("movements", "is_void", "INTEGER NOT NULL DEFAULT 0"),
+        ("movements", "void_reason", "TEXT NOT NULL DEFAULT ''"),
+        ("movements", "voided_by", "INTEGER"),
+        ("movements", "voided_at", "TEXT"),
+    ]
+    for tbl, col, definition in migrations:
         try:
-            cur.execute(f"ALTER TABLE items ADD COLUMN {col_def[0]} {col_def[1]};")
+            cur.execute(f"ALTER TABLE {tbl} ADD COLUMN {col} {definition};")
         except sqlite3.OperationalError:
             pass
 
-    try:
-        cur.execute("ALTER TABLE users ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0;")
-    except sqlite3.OperationalError:
-        pass
-
     # المستودع الرئيسي الدائم
     cur.execute("""
-        INSERT OR IGNORE INTO warehouses (id, name, type, factory, overhaul_date, is_main)
-        VALUES (1, 'IMPACT HQ - Main Warehouse', 'MAIN', 'HQ', '', 1)
+        INSERT OR IGNORE INTO warehouses (id, name, type, factory, overhaul_date, is_main, status)
+        VALUES (1, 'IMPACT HQ - Main Warehouse', 'MAIN', 'HQ', '', 1, 'OPEN')
     """)
 
     # الحسابات الافتراضية (تُجبر على تغيير كلمة المرور عند أول دخول)
@@ -118,7 +172,6 @@ def init_db():
             "INSERT OR IGNORE INTO users (username, password_hash, full_name, role, must_change_password) VALUES (?,?,?,?,1)",
             (u, generate_password_hash(raw_pw), fn, r)
         )
-        # إذا كان المستخدم موجوداً مسبقاً وما زال يستخدم كلمة المرور الافتراضية، أجبره على تغييرها
         existing = cur.execute("SELECT id, password_hash FROM users WHERE username=?", (u,)).fetchone()
         if existing and check_password_hash(existing["password_hash"], raw_pw):
             cur.execute("UPDATE users SET must_change_password=1 WHERE id=?", (existing["id"],))
@@ -143,9 +196,6 @@ def get_user_by_id(uid):
     user = con.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
     con.close()
     return dict(user) if user else None
-
-
-VALID_ROLES = ("admin", "manager", "accounts", "storekeeper")
 
 
 def get_all_users():
@@ -193,8 +243,8 @@ def create_site_warehouse(factory_name: str, overhaul_date: str) -> int:
     cur = con.cursor()
     name = f"{factory_name} - {overhaul_date}"
     cur.execute(
-        "INSERT INTO warehouses (name, type, factory, overhaul_date, is_main) "
-        "VALUES (?,?,?,?,0)",
+        "INSERT INTO warehouses (name, type, factory, overhaul_date, is_main, status) "
+        "VALUES (?,?,?,?,0,'OPEN')",
         (name, 'SITE', factory_name, overhaul_date)
     )
     wid = cur.lastrowid
@@ -227,20 +277,35 @@ def get_site_warehouse(factory_name, overhaul_date):
     return row
 
 
+def update_warehouse(wid, factory_name, overhaul_date):
+    """تعديل بيانات مستودع فرعي (الاسم وتاريخ الأوفرهول)"""
+    if wid == 1:
+        return False
+    con = get_db()
+    name = f"{factory_name} - {overhaul_date}"
+    con.execute(
+        "UPDATE warehouses SET name=?, factory=?, overhaul_date=? WHERE id=? AND is_main=0",
+        (name, factory_name, overhaul_date, wid)
+    )
+    con.commit()
+    con.close()
+    return True
+
+
+def delete_warehouse(wid):
+    """ممنوع حذف المستودعات حفاظاً على سجل الحركات والتدقيق"""
+    return {"ok": False, "msg": "ممنوع حذف المستودعات. يمكن إقفال العمرة فقط حفاظاً على السجل."}
+
+
 # ─── الأصناف ومولد الأكواد ───────────────────────────────────────────────────
 
 def generate_smart_code(category_code="TLS", area_code="GEN", tool_code="AGR"):
-    """
-    توليد كود ذكي لمصانع الأسمنت:
-    [التصنيف/القسم]-[منطقة المصنع]-[نوع الأداة]-[رقم تسلسلي]
-    مثال: TLS-GEN-AGR-001 (صاروخ جلخ - عام)
-    """
     con = get_db()
     c = (category_code or "TLS").strip().upper()
     a = (area_code or "GEN").strip().upper()
     t = (tool_code or "AGR").strip().upper()
     prefix = f"{c}-{a}-{t}"
-    
+
     rows = con.execute("SELECT code FROM items WHERE code LIKE ?", (f"{prefix}-%",)).fetchall()
     con.close()
 
@@ -258,16 +323,19 @@ def generate_smart_code(category_code="TLS", area_code="GEN", tool_code="AGR"):
 def add_item(code, name, unit, unit_cost, category="General", min_alert_qty=10, shelf_location="", cement_area="عام لكل الخطوط"):
     con = get_db()
     con.execute(
-        "INSERT INTO items (code, name, unit, unit_cost, category, min_alert_qty, shelf_location, cement_area) VALUES (?,?,?,?,?,?,?,?)",
+        "INSERT INTO items (code, name, unit, unit_cost, category, min_alert_qty, shelf_location, cement_area, is_active) VALUES (?,?,?,?,?,?,?,?,1)",
         (code, name, unit, unit_cost, category, min_alert_qty, shelf_location, cement_area)
     )
     con.commit()
     con.close()
 
 
-def get_items():
+def get_items(include_inactive=False):
     con = get_db()
-    rows = con.execute("SELECT * FROM items ORDER BY name").fetchall()
+    if include_inactive:
+        rows = con.execute("SELECT * FROM items ORDER BY name").fetchall()
+    else:
+        rows = con.execute("SELECT * FROM items WHERE is_active=1 ORDER BY name").fetchall()
     con.close()
     return rows
 
@@ -295,90 +363,130 @@ def update_item(iid, code, name, unit, unit_cost=None, category="General", min_a
     con.close()
 
 
-def delete_item(iid):
-    """حذف صنف نهائياً مع أرصدته وحركاته"""
+def void_item(iid, reason="إلغاء / إيقاف الصنف", user_id=None):
+    """إلغاء/أرشفة الصنف بدون حذفه من السجل (الحفاظ على كافة الحركات التاريخية)"""
+    reason_clean = (reason or "").strip() or "إيقاف الصنف"
     con = get_db()
-    con.execute("DELETE FROM stock WHERE item_id=?", (iid,))
-    con.execute("DELETE FROM movements WHERE item_id=?", (iid,))
-    con.execute("DELETE FROM items WHERE id=?", (iid,))
-    con.commit()
-    con.close()
-
-
-def delete_warehouse(wid):
-    """حذف مستودع فرعي بالكامل (لا يمكن حذف المستودع الرئيسي 1)"""
-    if wid == 1:
-        return False
-    con = get_db()
-    con.execute("DELETE FROM stock WHERE warehouse_id=?", (wid,))
-    con.execute("DELETE FROM movements WHERE warehouse_id=?", (wid,))
-    con.execute("DELETE FROM warehouses WHERE id=? AND is_main=0", (wid,))
-    con.commit()
-    con.close()
-    return True
-
-
-def update_warehouse(wid, factory_name, overhaul_date):
-    """تعديل بيانات مستودع فرعي (الاسم وتاريخ الأوفرهول)"""
-    if wid == 1:
-        return False
-    con = get_db()
-    name = f"{factory_name} - {overhaul_date}"
     con.execute(
-        "UPDATE warehouses SET name=?, factory=?, overhaul_date=? WHERE id=? AND is_main=0",
-        (name, factory_name, overhaul_date, wid)
+        "UPDATE items SET is_active=0, void_reason=?, voided_by=?, voided_at=? WHERE id=?",
+        (reason_clean, user_id, cairo_now_iso(), iid)
     )
     con.commit()
     con.close()
-    return True
+    return {"ok": True, "msg": "تم إيقاف/إلغاء الصنف مع الاحتفاظ بكامل سجله التاريخي."}
 
 
-def set_main_stock_qty(item_id, new_qty, note="تعديل مباشر للرصيد"):
-    """تعديل كمية الصنف في المستودع الرئيسي مباشرة (زيادة، إنقاص، أو تصفير)"""
+def delete_item(iid, reason="إلغاء الصنف", user_id=None):
+    """الحذف النهائي ممنوع؛ يتم تحويله إلى void/أرشفة مع سبب"""
+    return void_item(iid, reason=reason, user_id=user_id)
+
+
+# ─── إعادة بناء الأرصدة من السجل (Stock Cache from Movements Ledger) ─────────
+
+def _movement_signed_delta(mtype, qty, direction="IN"):
+    """حساب أثر الحركة على رصيد المخزن"""
+    if mtype == "ADJUSTMENT":
+        return float(qty)
+    if mtype in IN_MOVEMENT_TYPES:
+        return abs(float(qty))
+    if mtype in OUT_MOVEMENT_TYPES:
+        return -abs(float(qty))
+    return abs(float(qty)) if direction == "IN" else -abs(float(qty))
+
+
+def _sync_stock_pair(cur, warehouse_id, item_id):
+    """إعادة حساب cache الرصيد لمخزن وصنف محدد من جدول movements غير الملغاة"""
+    rows = cur.execute(
+        "SELECT type, direction, qty FROM movements WHERE warehouse_id=? AND item_id=? AND is_void=0",
+        (warehouse_id, item_id)
+    ).fetchall()
+    total = 0.0
+    for r in rows:
+        total += _movement_signed_delta(r["type"], r["qty"], r["direction"])
+    cur.execute(
+        "INSERT INTO stock (warehouse_id, item_id, qty) VALUES (?,?,?) "
+        "ON CONFLICT(warehouse_id, item_id) DO UPDATE SET qty=?",
+        (warehouse_id, item_id, total, total)
+    )
+    return total
+
+
+def rebuild_stock(con=None):
+    """إعادة بناء جدول stock بالكامل من جدول movements غير الملغاة"""
+    own_con = con is None
+    if own_con:
+        con = get_db()
+    cur = con.cursor()
+    rows = cur.execute(
+        "SELECT warehouse_id, item_id, type, direction, qty FROM movements WHERE is_void=0 ORDER BY id"
+    ).fetchall()
+
+    balances = {}
+    for r in rows:
+        key = (r["warehouse_id"], r["item_id"])
+        balances[key] = balances.get(key, 0.0) + _movement_signed_delta(r["type"], r["qty"], r["direction"])
+
+    cur.execute("DELETE FROM stock")
+    for (wid, iid), qty in balances.items():
+        cur.execute(
+            "INSERT INTO stock (warehouse_id, item_id, qty) VALUES (?,?,?)",
+            (wid, iid, round(qty, 6))
+        )
+
+    if own_con:
+        con.commit()
+        con.close()
+    return {"rows_written": len(balances), "movements_processed": len(rows)}
+
+
+# ─── المخزون والجرد والتسويات ───────────────────────────────────────────────
+
+def set_main_stock_qty(item_id, new_qty, note="تعديل مباشر للرصيد", user_id=None, reason=""):
+    """تعديل كمية الصنف في المستودع الرئيسي مباشرة عبر حركة ADJUSTMENT مسجلة في السجل"""
     con = get_db()
     cur = con.cursor()
     cur.execute("SELECT qty FROM stock WHERE warehouse_id=1 AND item_id=?", (item_id,))
     row = cur.fetchone()
     old_qty = row[0] if row else 0.0
-    diff = new_qty - old_qty
+    diff = float(new_qty) - float(old_qty)
 
-    cur.execute(
-        "INSERT INTO stock (warehouse_id, item_id, qty) VALUES (1,?,?) "
-        "ON CONFLICT(warehouse_id, item_id) DO UPDATE SET qty=?",
-        (item_id, new_qty, new_qty)
-    )
     cur.execute("SELECT unit_cost FROM items WHERE id=?", (item_id,))
     item_row = cur.fetchone()
     cost = item_row[0] if item_row else 0.0
 
+    reason_text = (reason or note or "تعديل مباشر للرصيد").strip()
+    doc_no = _generate_doc_no("ADJ")
+    direction = "IN" if diff >= 0 else "OUT"
+
     cur.execute(
-        "INSERT INTO movements (warehouse_id, item_id, type, qty, cost, unit_cost, date, note) "
-        "VALUES (1,?,?,?,?,?,?,?)",
-        (item_id, 'ADJUSTMENT', diff, diff * cost, cost, datetime.now().isoformat(),
-         f"{note} (الرصيد السابق: {old_qty:.2f} ⬅️ الجديد: {new_qty:.2f})")
+        "INSERT INTO movements (warehouse_id, item_id, type, direction, doc_no, qty, cost, unit_cost, date, note, reason, user_id) "
+        "VALUES (1,'ADJUSTMENT',?,?,?,?,?,?,?,?,?,?)",
+        (direction, doc_no, diff, diff * cost, cost, cairo_now_iso(),
+         f"{reason_text} (الرصيد السابق: {old_qty:.2f} ⬅️ الجديد: {new_qty:.2f})",
+         reason_text, user_id)
     )
+    _sync_stock_pair(cur, 1, item_id)
     con.commit()
     con.close()
     return True
 
 
-# ─── المخزون والجرد والتسويات ───────────────────────────────────────────────
-
-def add_to_main_stock(item_id, qty, ref_no=""):
+def add_to_main_stock(item_id, qty, ref_no="", user_id=None, reason="استلام في المستودع الرئيسي"):
     con = get_db()
-    con.execute(
-        "INSERT INTO stock (warehouse_id, item_id, qty) VALUES (1,?,?) "
-        "ON CONFLICT(warehouse_id, item_id) DO UPDATE SET qty=qty+excluded.qty",
-        (item_id, qty)
-    )
-    con.execute(
-        "INSERT INTO movements (warehouse_id, item_id, type, qty, cost, unit_cost, date, note, ref_no) "
-        "SELECT 1, ?, 'RECEIVED', ?, ?*unit_cost, unit_cost, ?, 'استلام في المستودع الرئيسي', ? "
+    cur = con.cursor()
+    doc_no = _generate_doc_no("REC")
+    reason_text = (reason or "استلام في المستودع الرئيسي").strip()
+    cur.execute(
+        "INSERT INTO movements (warehouse_id, item_id, type, direction, doc_no, qty, cost, unit_cost, date, note, reason, ref_no, user_id) "
+        "SELECT 1, ?, 'RECEIVED', 'IN', ?, ?, ?*unit_cost, unit_cost, ?, ?, ?, ?, ? "
         "FROM items WHERE id=?",
-        (item_id, qty, qty, datetime.now().isoformat(), ref_no, item_id)
+        (item_id, doc_no, qty, qty, cairo_now_iso(), reason_text, reason_text, ref_no, user_id, item_id)
     )
+    mid = cur.lastrowid
+    _sync_stock_pair(cur, 1, item_id)
     con.commit()
     con.close()
+    return mid
 
 
 def get_stock(warehouse_id):
@@ -391,7 +499,7 @@ def get_stock(warehouse_id):
                (s.qty <= i.min_alert_qty) AS is_low_stock
         FROM stock s
         JOIN items i ON i.id = s.item_id
-        WHERE s.warehouse_id = ?
+        WHERE s.warehouse_id = ? AND i.is_active = 1
         ORDER BY i.name
     """, (warehouse_id,)).fetchall()
     con.close()
@@ -409,6 +517,7 @@ def get_main_stock_summary():
                (COALESCE(s.qty, 0) <= i.min_alert_qty) AS is_low_stock
         FROM items i
         LEFT JOIN stock s ON s.item_id = i.id AND s.warehouse_id = 1
+        WHERE i.is_active = 1
         ORDER BY i.name
     """).fetchall()
     con.close()
@@ -425,14 +534,14 @@ def get_low_stock_alerts():
         FROM stock s
         JOIN items i ON i.id = s.item_id
         JOIN warehouses w ON w.id = s.warehouse_id
-        WHERE s.qty <= i.min_alert_qty
+        WHERE s.qty <= i.min_alert_qty AND i.is_active = 1
         ORDER BY s.qty ASC
     """).fetchall()
     con.close()
     return [dict(r) for r in rows]
 
 
-def adjust_stock(warehouse_id, item_id, actual_qty, note="تسوية جردية", ref_no=""):
+def adjust_stock(warehouse_id, item_id, actual_qty, note="تسوية جردية", ref_no="", user_id=None, reason=""):
     """
     تسوية جردية: أمين المخزن يعدل الكمية لتطابق الجرد الفعلي،
     ويتم تسجيل الفارق كحركة تسوية ADJUSTMENT
@@ -444,7 +553,7 @@ def adjust_stock(warehouse_id, item_id, actual_qty, note="تسوية جردية"
     row = cur.fetchone()
     current_qty = row[0] if row else 0.0
 
-    diff = actual_qty - current_qty
+    diff = float(actual_qty) - float(current_qty)
     if abs(diff) < 0.0001:
         con.close()
         return {"ok": True, "msg": "الكمية مطابقة تماماً للمخزون، لا يوجد فارق."}
@@ -452,32 +561,47 @@ def adjust_stock(warehouse_id, item_id, actual_qty, note="تسوية جردية"
     cur.execute("SELECT unit_cost FROM items WHERE id=?", (item_id,))
     item_cost = cur.fetchone()[0]
 
-    # تحديث الرصيد ليتطابق مع الفعلي
-    cur.execute(
-        "INSERT INTO stock (warehouse_id, item_id, qty) VALUES (?,?,?) "
-        "ON CONFLICT(warehouse_id, item_id) DO UPDATE SET qty=?",
-        (warehouse_id, item_id, actual_qty, actual_qty)
-    )
-
     diff_cost = diff * item_cost
-    note_full = f"{note} (فارق الجرد: {diff:+.2f})"
+    reason_text = (reason or note or "تسوية جردية").strip()
+    note_full = f"{reason_text} (فارق الجرد: {diff:+.2f})"
+    doc_no = _generate_doc_no("ADJ")
+    direction = "IN" if diff >= 0 else "OUT"
 
     cur.execute(
-        "INSERT INTO movements (warehouse_id, item_id, type, qty, cost, unit_cost, date, note, ref_no) "
-        "VALUES (?,?,?,?,?,?,?,?,?)",
-        (warehouse_id, item_id, 'ADJUSTMENT', diff, diff_cost, item_cost, datetime.now().isoformat(), note_full, ref_no)
+        "INSERT INTO movements (warehouse_id, item_id, type, direction, doc_no, qty, cost, unit_cost, date, note, reason, ref_no, user_id) "
+        "VALUES (?,?,'ADJUSTMENT',?,?,?,?,?,?,?,?,?,?)",
+        (warehouse_id, item_id, direction, doc_no, diff, diff_cost, item_cost,
+         cairo_now_iso(), note_full, reason_text, ref_no, user_id)
     )
     last_id = cur.lastrowid
+    _sync_stock_pair(cur, warehouse_id, item_id)
     con.commit()
     con.close()
-    return {"ok": True, "msg": f"تمت التسوية بنجاح: الفارق ({diff:+.2f})", "movement_id": last_id}
+    return {"ok": True, "msg": f"تمت التسوية بنجاح: الفارق ({diff:+.2f})", "movement_id": last_id, "doc_no": doc_no}
 
 
-# ─── الحركات والنقل ──────────────────────────────────────────────────────────
+# ─── الحركات والنقل (Double-Entry Ledger) ────────────────────────────────────
 
-def transfer(site_wid: int, item_id: int, qty: float, unit_cost: float, note="", ref_no="") -> dict:
+def transfer(site_wid: int, item_id: int, qty: float, unit_cost: float, note="", ref_no="", user_id=None, reason="") -> dict:
+    """
+    تحويل مزدوج (Double-Entry):
+    يكتب سطرين مربوطين برقم مستند واحد (doc_no):
+      1. TRANSFER_OUT (direction='OUT') على المستودع الرئيسي (1)
+      2. TRANSFERRED  (direction='IN')  على المستودع الفرعي (site_wid)
+    """
+    if site_wid == 1:
+        return {"ok": False, "msg": "لا يمكن التحويل من المستودع الرئيسي إلى نفسه!"}
+
     con = get_db()
     cur = con.cursor()
+
+    wh = cur.execute("SELECT status FROM warehouses WHERE id=?", (site_wid,)).fetchone()
+    if not wh:
+        con.close()
+        return {"ok": False, "msg": "المستودع الهدف غير موجود."}
+    if wh["status"] == "CLOSED":
+        con.close()
+        return {"ok": False, "msg": "هذا المستودع مقفول (CLOSED) ولا يمكن التحويل إليه."}
 
     cur.execute("SELECT qty FROM stock WHERE warehouse_id=1 AND item_id=?", (item_id,))
     row = cur.fetchone()
@@ -485,32 +609,62 @@ def transfer(site_wid: int, item_id: int, qty: float, unit_cost: float, note="",
         con.close()
         return {"ok": False, "msg": "الرصيد في المستودع الرئيسي غير كافٍ لإتمام التحويل!"}
 
-    cur.execute("UPDATE stock SET qty=qty-? WHERE warehouse_id=1 AND item_id=?", (qty, item_id))
+    doc_no = _generate_doc_no("TRF")
+    now_iso = cairo_now_iso()
+    reason_text = (reason or note or "تحويل من المستودع الرئيسي للموقع").strip()
+    total_cost = qty * unit_cost
+
+    # سطر 1: خروج OUT من المصدر (المستودع الرئيسي)
     cur.execute(
-        "INSERT INTO stock (warehouse_id, item_id, qty) VALUES (?,?,?) "
-        "ON CONFLICT(warehouse_id, item_id) DO UPDATE SET qty=qty+excluded.qty",
-        (site_wid, item_id, qty)
+        "INSERT INTO movements (warehouse_id, item_id, type, direction, doc_no, qty, cost, unit_cost, date, note, reason, ref_no, user_id) "
+        "VALUES (1, ?, 'TRANSFER_OUT', 'OUT', ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (item_id, doc_no, qty, total_cost, unit_cost, now_iso,
+         note or f"تحويل صادر إلى مستودع #{site_wid}", reason_text, ref_no, user_id)
     )
+    out_id = cur.lastrowid
+
+    # سطر 2: دخول IN على الهدف (مستودع الموقع)
     cur.execute(
-        "INSERT INTO movements (warehouse_id, item_id, type, qty, cost, unit_cost, date, note, ref_no) "
-        "VALUES (?,?,?,?,?,?,?,?,?)",
-        (site_wid, item_id, 'TRANSFERRED', qty, qty * unit_cost, unit_cost,
-         datetime.now().isoformat(), note or 'تحويل من المستودع الرئيسي', ref_no)
+        "INSERT INTO movements (warehouse_id, item_id, type, direction, doc_no, qty, cost, unit_cost, date, note, reason, ref_no, user_id) "
+        "VALUES (?, ?, 'TRANSFERRED', 'IN', ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (site_wid, item_id, doc_no, qty, total_cost, unit_cost, now_iso,
+         note or "تحويل وارد من المستودع الرئيسي", reason_text, ref_no, user_id)
     )
-    last_id = cur.lastrowid
+    in_id = cur.lastrowid
+
+    _sync_stock_pair(cur, 1, item_id)
+    _sync_stock_pair(cur, site_wid, item_id)
     con.commit()
     con.close()
-    return {"ok": True, "msg": f"تم تحويل {qty} وحدة بنجاح للمستودع الفرعي", "movement_id": last_id}
+    return {
+        "ok": True,
+        "msg": f"تم تحويل {qty} وحدة بنجاح للمستودع الفرعي (مستند: {doc_no})",
+        "movement_id": in_id,
+        "out_movement_id": out_id,
+        "doc_no": doc_no,
+    }
 
 
 def record_movement(warehouse_id: int, item_id: int, mtype: str,
-                    qty: float, unit_cost: float, note="", ref_no="") -> dict:
+                    qty: float, unit_cost: float, note="", ref_no="", user_id=None, reason="") -> dict:
     valid = {'RETURNED', 'CONSUMED', 'DAMAGED', 'LOSS'}
     if mtype not in valid:
         return {"ok": False, "msg": f"نوع الحركة غير صحيح: {mtype}"}
 
+    # إصلاح bug الـ RETURNED: ممنوع إرجاع من المستودع الرئيسي إلى نفسه
+    if mtype == 'RETURNED' and warehouse_id == 1:
+        return {"ok": False, "msg": "لا يمكن تسجيل مرتجع من المستودع الرئيسي إلى نفسه!"}
+
     con = get_db()
     cur = con.cursor()
+
+    wh = cur.execute("SELECT status FROM warehouses WHERE id=?", (warehouse_id,)).fetchone()
+    if not wh:
+        con.close()
+        return {"ok": False, "msg": "المستودع غير موجود."}
+    if wh["status"] == "CLOSED":
+        con.close()
+        return {"ok": False, "msg": "هذا المستودع مقفول (CLOSED) ولا يمكن تسجيل حركات جديدة عليه."}
 
     cur.execute("SELECT qty FROM stock WHERE warehouse_id=? AND item_id=?", (warehouse_id, item_id))
     row = cur.fetchone()
@@ -518,24 +672,88 @@ def record_movement(warehouse_id: int, item_id: int, mtype: str,
         con.close()
         return {"ok": False, "msg": "الرصيد في هذا المستودع غير كافٍ لإتمام العملية!"}
 
-    if mtype == 'RETURNED':
-        cur.execute(
-            "INSERT INTO stock (warehouse_id, item_id, qty) VALUES (1,?,?) "
-            "ON CONFLICT(warehouse_id, item_id) DO UPDATE SET qty=qty+excluded.qty",
-            (item_id, qty)
-        )
+    now_iso = cairo_now_iso()
+    reason_text = (reason or note or mtype).strip()
+    total_cost = qty * unit_cost
 
-    cur.execute("UPDATE stock SET qty=qty-? WHERE warehouse_id=? AND item_id=?", (qty, warehouse_id, item_id))
-    cur.execute(
-        "INSERT INTO movements (warehouse_id, item_id, type, qty, cost, unit_cost, date, note, ref_no) "
-        "VALUES (?,?,?,?,?,?,?,?,?)",
-        (warehouse_id, item_id, mtype, qty, qty * unit_cost, unit_cost,
-         datetime.now().isoformat(), note, ref_no)
-    )
-    last_id = cur.lastrowid
+    if mtype == 'RETURNED':
+        # إرجاع مزدوج (Double-Entry): خروج من الموقع ودخول للرئيسي برقم مستند واحد
+        doc_no = _generate_doc_no("RET")
+        cur.execute(
+            "INSERT INTO movements (warehouse_id, item_id, type, direction, doc_no, qty, cost, unit_cost, date, note, reason, ref_no, user_id) "
+            "VALUES (?, ?, 'RETURNED', 'OUT', ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (warehouse_id, item_id, doc_no, qty, total_cost, unit_cost, now_iso,
+             note or "مرتجع إلى المستودع الرئيسي", reason_text, ref_no, user_id)
+        )
+        last_id = cur.lastrowid
+
+        cur.execute(
+            "INSERT INTO movements (warehouse_id, item_id, type, direction, doc_no, qty, cost, unit_cost, date, note, reason, ref_no, user_id) "
+            "VALUES (1, ?, 'RETURN_IN', 'IN', ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (item_id, doc_no, qty, total_cost, unit_cost, now_iso,
+             note or f"مرتجع وارد من مستودع #{warehouse_id}", reason_text, ref_no, user_id)
+        )
+        _sync_stock_pair(cur, warehouse_id, item_id)
+        _sync_stock_pair(cur, 1, item_id)
+    else:
+        doc_no = _generate_doc_no(mtype[:3])
+        cur.execute(
+            "INSERT INTO movements (warehouse_id, item_id, type, direction, doc_no, qty, cost, unit_cost, date, note, reason, ref_no, user_id) "
+            "VALUES (?, ?, ?, 'OUT', ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (warehouse_id, item_id, mtype, doc_no, qty, total_cost, unit_cost, now_iso,
+             note, reason_text, ref_no, user_id)
+        )
+        last_id = cur.lastrowid
+        _sync_stock_pair(cur, warehouse_id, item_id)
+
     con.commit()
     con.close()
-    return {"ok": True, "msg": f"تم تسجيل حركة {mtype} بنجاح", "movement_id": last_id}
+    return {"ok": True, "msg": f"تم تسجيل حركة {mtype} بنجاح (مستند: {doc_no})", "movement_id": last_id, "doc_no": doc_no}
+
+
+def void_movement(mid: int, reason: str, user_id=None) -> dict:
+    """إلغاء حركة (void) مع سبب، وتبقى الحركة في السجل، ويُعاد حساب الرصيد تلقائياً"""
+    reason_clean = (reason or "").strip()
+    if not reason_clean:
+        return {"ok": False, "msg": "يجب إدخال سبب الإلغاء (void)."}
+
+    con = get_db()
+    cur = con.cursor()
+    mov = cur.execute("SELECT * FROM movements WHERE id=?", (mid,)).fetchone()
+    if not mov:
+        con.close()
+        return {"ok": False, "msg": "الحركة غير موجودة."}
+    if mov["is_void"]:
+        con.close()
+        return {"ok": False, "msg": "الحركة ملغاة بالفعل."}
+
+    now_iso = cairo_now_iso()
+    affected_pairs = set()
+
+    if mov["doc_no"]:
+        paired = cur.execute(
+            "SELECT id, warehouse_id, item_id FROM movements WHERE doc_no=? AND is_void=0",
+            (mov["doc_no"],)
+        ).fetchall()
+        for p in paired:
+            affected_pairs.add((p["warehouse_id"], p["item_id"]))
+        cur.execute(
+            "UPDATE movements SET is_void=1, void_reason=?, voided_by=?, voided_at=? WHERE doc_no=? AND is_void=0",
+            (reason_clean, user_id, now_iso, mov["doc_no"])
+        )
+    else:
+        affected_pairs.add((mov["warehouse_id"], mov["item_id"]))
+        cur.execute(
+            "UPDATE movements SET is_void=1, void_reason=?, voided_by=?, voided_at=? WHERE id=?",
+            (reason_clean, user_id, now_iso, mid)
+        )
+
+    for wid, iid in affected_pairs:
+        _sync_stock_pair(cur, wid, iid)
+
+    con.commit()
+    con.close()
+    return {"ok": True, "msg": f"تم إلغاء الحركة #{mid} (VOID) وإعادة حساب الأرصدة بنجاح."}
 
 
 # ─── تفاصيل الحركة لطباعة الإذن ──────────────────────────────────────────────
@@ -546,10 +764,13 @@ def get_movement_details(mid):
         SELECT m.*, i.code, i.name AS item_name, i.unit,
                COALESCE(i.shelf_location, '') AS shelf_location,
                COALESCE(i.cement_area, 'عام لكل الخطوط') AS cement_area,
-               w.name AS warehouse_name, w.factory, w.overhaul_date
+               w.name AS warehouse_name, w.factory, w.overhaul_date,
+               COALESCE(u.full_name, 'غير مسجل') AS user_full_name,
+               COALESCE(u.username, '') AS username
         FROM movements m
         JOIN items i ON i.id = m.item_id
         JOIN warehouses w ON w.id = m.warehouse_id
+        LEFT JOIN users u ON u.id = m.user_id
         WHERE m.id = ?
     """, (mid,)).fetchone()
     con.close()
@@ -567,7 +788,7 @@ def get_factory_dashboard(warehouse_id: int) -> dict:
             SUM(m.qty)  AS total_qty,
             SUM(m.cost) AS total_cost
         FROM movements m
-        WHERE m.warehouse_id = ?
+        WHERE m.warehouse_id = ? AND m.is_void = 0
         GROUP BY m.type
     """, (warehouse_id,)).fetchall()
 
@@ -580,7 +801,7 @@ def get_factory_dashboard(warehouse_id: int) -> dict:
             SUM(m.cost)       AS total_cost
         FROM movements m
         JOIN items i ON i.id = m.item_id
-        WHERE m.warehouse_id = ?
+        WHERE m.warehouse_id = ? AND m.is_void = 0
         GROUP BY m.type, i.id, m.unit_cost
         ORDER BY m.type, i.name
     """, (warehouse_id,)).fetchall()
@@ -588,11 +809,13 @@ def get_factory_dashboard(warehouse_id: int) -> dict:
     stock = get_stock(warehouse_id)
 
     movements_raw = con.execute("""
-        SELECT m.*, i.code, i.name AS item_name, i.unit
+        SELECT m.*, i.code, i.name AS item_name, i.unit,
+               COALESCE(u.full_name, '—') AS user_full_name
         FROM movements m
         JOIN items i ON i.id = m.item_id
+        LEFT JOIN users u ON u.id = m.user_id
         WHERE m.warehouse_id = ?
-        ORDER BY m.date DESC
+        ORDER BY m.date DESC, m.id DESC
         LIMIT 200
     """, (warehouse_id,)).fetchall()
 
@@ -605,7 +828,7 @@ def get_factory_dashboard(warehouse_id: int) -> dict:
         "movements": [dict(r) for r in movements_raw],
     }
 
-    for t in ('TRANSFERRED', 'RETURNED', 'CONSUMED', 'DAMAGED', 'LOSS', 'RECEIVED', 'ADJUSTMENT'):
+    for t in ('TRANSFERRED', 'TRANSFER_OUT', 'RETURNED', 'RETURN_IN', 'CONSUMED', 'DAMAGED', 'LOSS', 'RECEIVED', 'ADJUSTMENT'):
         result["summary"].setdefault(t, {"qty": 0, "cost": 0})
 
     return result
@@ -615,13 +838,14 @@ def get_all_factories_report():
     con = get_db()
     rows = con.execute("""
         SELECT
-            w.factory, w.overhaul_date, w.name AS warehouse_name,
+            w.id AS warehouse_id,
+            w.factory, w.overhaul_date, w.name AS warehouse_name, w.status,
             m.type,
             SUM(m.qty)  AS total_qty,
             SUM(m.cost) AS total_cost
         FROM movements m
         JOIN warehouses w ON w.id = m.warehouse_id
-        WHERE w.is_main = 0
+        WHERE w.is_main = 0 AND m.is_void = 0
         GROUP BY w.id, m.type
         ORDER BY w.factory, w.overhaul_date, m.type
     """).fetchall()
@@ -632,12 +856,17 @@ def get_all_factories_report():
 def get_movements_log(warehouse_id=None, mtype=None, date_from=None, date_to=None):
     con = get_db()
     q = """
-        SELECT m.id, m.date, m.type, m.qty, m.cost, m.unit_cost, m.note, m.ref_no,
+        SELECT m.id, m.date, m.type, m.direction, m.doc_no, m.qty, m.cost, m.unit_cost,
+               m.note, m.reason, m.ref_no, m.user_id, m.is_void, m.void_reason, m.voided_at,
                i.code, i.name AS item_name, i.unit,
-               w.name AS warehouse_name, w.factory
+               w.name AS warehouse_name, w.factory,
+               COALESCE(u.full_name, '—') AS user_full_name,
+               COALESCE(vu.full_name, '') AS voided_by_name
         FROM movements m
         JOIN items i ON i.id = m.item_id
         JOIN warehouses w ON w.id = m.warehouse_id
+        LEFT JOIN users u ON u.id = m.user_id
+        LEFT JOIN users vu ON vu.id = m.voided_by
         WHERE 1=1
     """
     params = []
@@ -648,8 +877,8 @@ def get_movements_log(warehouse_id=None, mtype=None, date_from=None, date_to=Non
     if date_from:
         q += " AND m.date >= ?"; params.append(date_from)
     if date_to:
-        q += " AND m.date <= ?"; params.append(date_to + "T23:59:59")
-    q += " ORDER BY m.date DESC LIMIT 500"
+        q += " AND m.date <= ?"; params.append(date_to + "T23:59:59+99:99")
+    q += " ORDER BY m.date DESC, m.id DESC LIMIT 500"
     rows = con.execute(q, params).fetchall()
     con.close()
     return [dict(r) for r in rows]
@@ -661,31 +890,29 @@ def get_manager_analytics():
     """إحصائيات وتحليلات شاملة للمدير العام"""
     con = get_db()
 
-    # قيمة المخزون الحالي في الرئيسي وفي المواقع
     main_val = con.execute("""
-        SELECT SUM(s.qty * i.unit_cost) FROM stock s JOIN items i ON i.id=s.item_id WHERE s.warehouse_id=1
+        SELECT SUM(s.qty * i.unit_cost) FROM stock s JOIN items i ON i.id=s.item_id WHERE s.warehouse_id=1 AND i.is_active=1
     """).fetchone()[0] or 0.0
 
     sites_val = con.execute("""
-        SELECT SUM(s.qty * i.unit_cost) FROM stock s JOIN items i ON i.id=s.item_id WHERE s.warehouse_id != 1
+        SELECT SUM(s.qty * i.unit_cost) FROM stock s JOIN items i ON i.id=s.item_id WHERE s.warehouse_id != 1 AND i.is_active=1
     """).fetchone()[0] or 0.0
 
-    # إجمالي التكاليف حسب نوع الحركة لجميع المواقع
     totals_by_type = con.execute("""
         SELECT m.type, SUM(m.cost) AS total_cost, SUM(m.qty) AS total_qty
-        FROM movements m JOIN warehouses w ON w.id=m.warehouse_id WHERE w.is_main=0
+        FROM movements m JOIN warehouses w ON w.id=m.warehouse_id
+        WHERE w.is_main=0 AND m.is_void=0
         GROUP BY m.type
     """).fetchall()
     type_map = {r["type"]: {"cost": r["total_cost"], "qty": r["total_qty"]} for r in totals_by_type}
 
-    # مقارنة المصانع
     factories = con.execute("""
-        SELECT w.factory, w.overhaul_date,
-               SUM(CASE WHEN m.type='TRANSFERRED' THEN m.cost ELSE 0 END) AS transferred,
-               SUM(CASE WHEN m.type='RETURNED' THEN m.cost ELSE 0 END) AS returned,
-               SUM(CASE WHEN m.type='CONSUMED' THEN m.cost ELSE 0 END) AS consumed,
-               SUM(CASE WHEN m.type='DAMAGED' THEN m.cost ELSE 0 END) AS damaged,
-               SUM(CASE WHEN m.type='LOSS' THEN m.cost ELSE 0 END) AS loss
+        SELECT w.id AS warehouse_id, w.factory, w.overhaul_date, w.status,
+               SUM(CASE WHEN m.type='TRANSFERRED' AND m.is_void=0 THEN m.cost ELSE 0 END) AS transferred,
+               SUM(CASE WHEN m.type='RETURNED' AND m.is_void=0 THEN m.cost ELSE 0 END) AS returned,
+               SUM(CASE WHEN m.type='CONSUMED' AND m.is_void=0 THEN m.cost ELSE 0 END) AS consumed,
+               SUM(CASE WHEN m.type='DAMAGED' AND m.is_void=0 THEN m.cost ELSE 0 END) AS damaged,
+               SUM(CASE WHEN m.type='LOSS' AND m.is_void=0 THEN m.cost ELSE 0 END) AS loss
         FROM warehouses w
         LEFT JOIN movements m ON m.warehouse_id=w.id
         WHERE w.is_main = 0

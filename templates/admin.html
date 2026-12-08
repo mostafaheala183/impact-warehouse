@@ -129,9 +129,16 @@
       </div>
       <div class="card-body">
         <p class="small text-muted">يمكنك تحميل نسخة كاملة من قاعدة بياناتك الآن لحفظها على جهازك أو استرجاعها في أي وقت.</p>
-        <a href="{{ url_for('download_backup') }}" class="btn btn-primary w-100 mb-3">
+        <a href="{{ url_for('download_backup') }}" class="btn btn-primary w-100 mb-2">
           <i class="bi bi-cloud-arrow-down-fill me-1"></i>تحميل نسخة احتياطية (.db)
         </a>
+        <form method="POST" action="{{ url_for('admin_rebuild_stock') }}" class="mb-2"
+              onsubmit="return confirm('إعادة بناء جدول الأرصدة بالكامل من سجل الحركات غير الملغاة؟')">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
+          <button type="submit" class="btn btn-outline-warning text-dark w-100 fw-bold">
+            <i class="bi bi-arrow-repeat me-1"></i>إعادة بناء الأرصدة من السجل (Rebuild)
+          </button>
+        </form>
         <a href="{{ url_for('health') }}" target="_blank" class="btn btn-outline-secondary w-100">
           <i class="bi bi-heart-pulse-fill me-1"></i>فحص حالة الخادم (Health Check)
         </a>
@@ -153,18 +160,9 @@
               <div class="text-muted" style="font-size:0.75rem;">{{ w.overhaul_date or 'المستودع الرئيسي' }}</div>
             </div>
             <div class="d-flex align-items-center gap-1">
-              <span class="badge {% if w.is_main %}bg-warning text-dark{% else %}bg-primary{% endif %}">
-                {% if w.is_main %}رئيسي{% else %}موقع فرعي{% endif %}
+              <span class="badge {% if w.is_main %}bg-warning text-dark{% elif w.status == 'CLOSED' %}bg-secondary{% elif w.status == 'CLOSING' %}bg-warning text-dark{% else %}bg-primary{% endif %}">
+                {% if w.is_main %}رئيسي{% elif w.status == 'CLOSED' %}مقفول{% elif w.status == 'CLOSING' %}جاري الإقفال{% else %}مفتوح{% endif %}
               </span>
-              {% if not w.is_main %}
-              <form method="POST" action="{{ url_for('warehouse_delete', wid=w.id) }}" class="d-inline"
-                    onsubmit="return confirm('⚠️ هل أنت متأكد من حذف مستودع الموقع ({{ w.factory }}) بالكامل؟')">
-                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
-                <button type="submit" class="btn btn-sm btn-outline-danger py-0 px-1" title="حذف هذا الموقع">
-                  <i class="bi bi-trash"></i>
-                </button>
-              </form>
-              {% endif %}
             </div>
           </div>
           {% endfor %}

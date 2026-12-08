@@ -28,11 +28,14 @@
         <select name="type" class="form-select form-select-sm">
           <option value="">كل الأنواع</option>
           <option {% if filters.type=='TRANSFERRED' %}selected{% endif %}>TRANSFERRED</option>
+          <option {% if filters.type=='TRANSFER_OUT' %}selected{% endif %}>TRANSFER_OUT</option>
           <option {% if filters.type=='RETURNED' %}selected{% endif %}>RETURNED</option>
+          <option {% if filters.type=='RETURN_IN' %}selected{% endif %}>RETURN_IN</option>
           <option {% if filters.type=='CONSUMED' %}selected{% endif %}>CONSUMED</option>
           <option {% if filters.type=='DAMAGED' %}selected{% endif %}>DAMAGED</option>
           <option {% if filters.type=='LOSS' %}selected{% endif %}>LOSS</option>
           <option {% if filters.type=='RECEIVED' %}selected{% endif %}>RECEIVED</option>
+          <option {% if filters.type=='ADJUSTMENT' %}selected{% endif %}>ADJUSTMENT</option>
         </select>
       </div>
       <div class="col-md-2">
@@ -70,61 +73,78 @@
         <thead>
           <tr>
             <th>#</th>
-            <th>التاريخ والوقت</th>
+            <th>التاريخ (القاهرة)</th>
+            <th>رقم المستند</th>
             <th>نوع الحركة</th>
-            <th>المصنع</th>
-            <th>المستودع</th>
-            <th>الكود</th>
-            <th>اسم الصنف</th>
+            <th>المصنع / المستودع</th>
+            <th>الكود / الصنف</th>
             <th>الوحدة</th>
             <th class="text-center">الكمية</th>
             {% if can_view_prices %}
             <th class="text-center">سعر الوحدة</th>
             <th class="text-center">التكلفة الإجمالية</th>
             {% endif %}
-            <th>رقم المرجع</th>
-            <th>الملاحظة</th>
-            <th class="text-center">إذن الحركة</th>
+            <th>المنفذ</th>
+            <th>السبب / الملاحظة</th>
+            <th class="text-center">إجراءات</th>
           </tr>
         </thead>
         <tbody>
           {% if logs %}
             {% for log in logs %}
-            <tr>
-              <td class="text-muted">{{ loop.index }}</td>
+            <tr class="{% if log.is_void %}table-secondary text-decoration-line-through opacity-75{% endif %}">
+              <td class="text-muted">{{ log.id }}</td>
               <td class="small">{{ log.date[:16].replace('T',' ') }}</td>
+              <td class="small"><code>{{ log.doc_no or '—' }}</code></td>
               <td>
-                <span class="badge badge-{{ log.type }} text-white">
-                  {% if log.type == 'TRANSFERRED' %}محوّل
-                  {% elif log.type == 'RETURNED' %}مرتجع
+                <span class="badge badge-{{ log.type }} {% if log.type in ('TRANSFER_OUT','RETURN_IN') %}bg-dark{% endif %} text-white">
+                  {% if log.type == 'TRANSFERRED' %}تحويل وارد (IN)
+                  {% elif log.type == 'TRANSFER_OUT' %}تحويل صادر (OUT)
+                  {% elif log.type == 'RETURNED' %}مرتجع صادر (OUT)
+                  {% elif log.type == 'RETURN_IN' %}مرتجع وارد (IN)
                   {% elif log.type == 'CONSUMED' %}مستهلك
                   {% elif log.type == 'DAMAGED' %}تالف
                   {% elif log.type == 'LOSS' %}ضائع
-                  {% elif log.type == 'RECEIVED' %}مستلم
+                  {% elif log.type == 'RECEIVED' %}مستلم (IN)
                   {% elif log.type == 'ADJUSTMENT' %}تسوية جرد
                   {% else %}{{ log.type }}{% endif %}
                 </span>
+                {% if log.is_void %}
+                  <span class="badge bg-danger ms-1">ملغي VOID</span>
+                {% endif %}
               </td>
-              <td class="small fw-bold">{{ log.factory }}</td>
-              <td class="small text-muted"
-                  style="max-width:160px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;"
-                  title="{{ log.warehouse_name }}">
-                {{ log.warehouse_name }}
+              <td class="small">
+                <strong>{{ log.factory }}</strong>
+                <div class="text-muted" style="font-size:.75rem;">{{ log.warehouse_name }}</div>
               </td>
-              <td><code class="text-primary">{{ log.code }}</code></td>
-              <td>{{ log.item_name }}</td>
+              <td>
+                <code class="text-primary">{{ log.code }}</code>
+                <div class="small fw-semibold">{{ log.item_name }}</div>
+              </td>
               <td>{{ log.unit }}</td>
               <td class="text-center fw-semibold">{{ "{:,.2f}".format(log.qty) }}</td>
               {% if can_view_prices %}
               <td class="text-center">{{ "{:,.2f}".format(log.unit_cost) }}</td>
               <td class="text-center fw-bold text-primary">{{ "{:,.2f}".format(log.cost) }}</td>
               {% endif %}
-              <td class="small"><code>{{ log.ref_no or '—' }}</code></td>
-              <td class="small text-muted">{{ log.note or '—' }}</td>
-              <td class="text-center">
+              <td class="small fw-semibold">{{ log.user_full_name or '—' }}</td>
+              <td class="small text-muted">
+                {{ log.reason or log.note or '—' }}
+                {% if log.is_void and log.void_reason %}
+                  <div class="text-danger fw-bold">سبب الإلغاء: {{ log.void_reason }}</div>
+                {% endif %}
+              </td>
+              <td class="text-center text-nowrap">
                 <a href="{{ url_for('print_voucher', mid=log.id) }}" target="_blank" class="btn btn-sm btn-outline-secondary py-0" title="طباعة الإذن">
-                  <i class="bi bi-printer"></i> إذن
+                  <i class="bi bi-printer"></i>
                 </a>
+                {% if not log.is_void and current_user.role in ('admin', 'manager', 'accounts') %}
+                <button class="btn btn-sm btn-outline-danger py-0" title="إلغاء الحركة (VOID)"
+                        data-bs-toggle="modal" data-bs-target="#voidMovModal"
+                        onclick="openVoidModal({{ log.id }}, '{{ log.doc_no or log.id }}')">
+                  <i class="bi bi-x-octagon"></i>
+                </button>
+                {% endif %}
               </td>
             </tr>
             {% endfor %}
@@ -140,11 +160,11 @@
         {% if logs and can_view_prices %}
         <tfoot>
           <tr class="table-warning fw-bold">
-            <td colspan="10" class="text-center">إجمالي التكلفة (النتائج الحالية)</td>
+            <td colspan="9" class="text-center">إجمالي التكلفة (الحركات الفعالة فقط)</td>
             <td class="text-center text-primary fs-6">
-              {{ "{:,.2f}".format(logs|sum(attribute='cost')) }} ج.م
+              {{ "{:,.2f}".format(logs | rejectattr('is_void') | sum(attribute='cost')) }} ج.م
             </td>
-            <td colspan="2"></td>
+            <td colspan="3"></td>
           </tr>
         </tfoot>
         {% endif %}
@@ -152,5 +172,35 @@
     </div>
   </div>
 </div>
+
+<!-- مودال إلغاء حركة (VOID) -->
+<div class="modal fade" id="voidMovModal" tabindex="-1">
+  <div class="modal-dialog">
+    <form method="POST" id="voidMovForm" action="" class="modal-content">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
+      <div class="modal-header bg-danger text-white">
+        <h5 class="modal-title"><i class="bi bi-x-octagon me-2"></i>إلغاء حركة (VOID) رقم <span id="voidMovLabel"></span></h5>
+        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <div class="alert alert-warning small">
+          لن يتم حذف الحركة من السجل نهائياً؛ ستُعلَّم كـ <strong>ملغاة (VOID)</strong> ويُعاد حساب الأرصدة تلقائياً.
+        </div>
+        <label class="form-label fw-bold">سبب الإلغاء (إجباري) *</label>
+        <textarea name="void_reason" class="form-control" rows="2" required placeholder="مثال: خطأ في الكمية أو الصنف..."></textarea>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">تراجع</button>
+        <button type="submit" class="btn btn-danger fw-bold">تأكيد الإلغاء (VOID)</button>
+      </div>
+    </form>
+  </div>
+</div>
+<script>
+function openVoidModal(mid, label) {
+  document.getElementById('voidMovLabel').textContent = label;
+  document.getElementById('voidMovForm').action = '/movements/void/' + mid;
+}
+</script>
 
 {% endblock %}
