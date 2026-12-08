@@ -1,54 +1,46 @@
-# IMPACT Warehouse Management System
+# IMPACT Warehouse Management System (Impact WMS)
 
 **Rule: Factory = Overhaul = Site Warehouse = Separate Account**
 
 ## Quick Start
 
-```bash
-pip install flask
-python app.py
-# Open: http://127.0.0.1:5050
-```
+1. Copy `.env.example` to `.env` and set a strong random `SECRET_KEY`:
+   ```bash
+   cp .env.example .env
+   python -c "import secrets; print('SECRET_KEY=' + secrets.token_hex(32))"
+   ```
+2. Install dependencies:
+   ```bash
+   pip install -r requirements.txt
+   ```
+3. Change all default user passwords before production boot (the server refuses to start if any user still uses a default password).
+4. Start the server:
+   ```bash
+   python app.py
+   # Open: http://127.0.0.1:5050
+   ```
 
-Or double-click **START.bat**
+## Ledger Maintenance Scripts
+
+- `python migrate_legacy_ledger.py` — One-time idempotent backfill for legacy single-sided `TRANSFERRED` / `RETURNED` movements (automatically creates a DB backup first).
+- `python rebuild_stock.py` — Rebuilds the `stock` cache table from non-void `movements` and prints before/after totals per warehouse.
+
+## Running Tests
+
+```bash
+python -m unittest discover -s tests -v
+```
 
 ## Project Structure
 
 ```
 impact_warehouse/
-├── app.py              # Flask routes
-├── database.py         # SQLite data layer
-├── seed.py             # Sample data (run once)
-├── START.bat           # One-click launcher
-├── templates/
-│   ├── base.html       # Sidebar layout
-│   ├── index.html      # Overview + Main Warehouse
-│   ├── factory_dashboard.html  # Per-factory dashboard
-│   ├── items.html      # Items & stock management
-│   ├── reports.html    # Cross-factory cost report
-│   └── movement_log.html       # Filterable log
-└── impact_warehouse.db # SQLite database (auto-created)
+├── app.py                        # Flask routes, auth, RBAC, CSRF, rate limit
+├── database.py                   # SQLite ledger-first data layer
+├── migrate_legacy_ledger.py      # Idempotent legacy ledger backfill
+├── rebuild_stock.py              # Manual stock cache rebuilder
+├── .env.example                  # Required environment variables template
+├── requirements.txt              # Python dependencies
+├── tests/                        # Automated unittest suite
+└── templates/                    # Arabic RTL Bootstrap 5 UI
 ```
-
-## Features
-
-| Feature | Description |
-|---|---|
-| **Main Warehouse** | One permanent HQ warehouse for receiving stock |
-| **Site Warehouses** | Auto-created per factory + overhaul date |
-| **Transfer** | Move stock from Main → Site only |
-| **Return** | Site stock returns to Main |
-| **Consumed** | Record usage at site |
-| **Damaged** | Record damage at site |
-| **Loss** | Record loss/shrinkage at site |
-| **Dashboard** | KPIs + donut chart per factory |
-| **Cost Report** | Per-factory + cross-factory with bar chart |
-| **Movement Log** | Filterable full history |
-
-## Movement Types
-
-- `TRANSFERRED` – Main → Site Warehouse
-- `RETURNED` – Site → Main Warehouse  
-- `CONSUMED` – Used during overhaul/work
-- `DAMAGED` – Item damaged on site
-- `LOSS` – Lost/missing (audit)

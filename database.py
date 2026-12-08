@@ -39,6 +39,7 @@ def get_db():
     con.row_factory = sqlite3.Row
     con.execute("PRAGMA journal_mode=WAL;")
     con.execute("PRAGMA busy_timeout=5000;")
+    con.execute("PRAGMA foreign_keys=ON;")
     return con
 
 
@@ -128,6 +129,20 @@ def init_db():
             created_at            TEXT NOT NULL DEFAULT (datetime('now')),
             FOREIGN KEY (assigned_warehouse_id) REFERENCES warehouses(id)
         );
+
+        CREATE TABLE IF NOT EXISTS price_history (
+            id         INTEGER PRIMARY KEY AUTOINCREMENT,
+            item_id    INTEGER NOT NULL,
+            old_price  REAL    NOT NULL,
+            new_price  REAL    NOT NULL,
+            user_id    INTEGER,
+            changed_at TEXT    NOT NULL,
+            FOREIGN KEY (item_id) REFERENCES items(id),
+            FOREIGN KEY (user_id) REFERENCES users(id)
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_movements_wh_item_date ON movements (warehouse_id, item_id, date);
+        CREATE INDEX IF NOT EXISTS idx_movements_doc_no ON movements (doc_no);
     """)
 
     # ترقية الجداول القديمة بأمان
@@ -456,20 +471,53 @@ def get_item(iid):
     return row
 
 
-def update_item(iid, code, name, unit, unit_cost=None, category="General", min_alert_qty=10, shelf_location="", cement_area="عام لكل الخطوط"):
+def update_item(iid, code, name, unit, unit_cost=None, category="General", min_alert_qty=10, shelf_location="", cement_area="عام لكل الخطوط", user_id=None):
     con = get_db()
+    cur = con.cursor()
     if unit_cost is None:
-        con.execute(
+        cur.execute(
             "UPDATE items SET code=?, name=?, unit=?, category=?, min_alert_qty=?, shelf_location=?, cement_area=? WHERE id=?",
             (code, name, unit, category, min_alert_qty, shelf_location, cement_area, iid)
         )
     else:
-        con.execute(
+        existing = cur.execute("SELECT unit_cost FROM items WHERE id=?", (iid,)).fetchone()
+        old_price = float(existing["unit_cost"]) if existing else 0.0
+        new_price = float(unit_cost)
+        cur.execute(
             "UPDATE items SET code=?, name=?, unit=?, unit_cost=?, category=?, min_alert_qty=?, shelf_location=?, cement_area=? WHERE id=?",
-            (code, name, unit, unit_cost, category, min_alert_qty, shelf_location, cement_area, iid)
+            (code, name, unit, new_price, category, min_alert_qty, shelf_location, cement_area, iid)
         )
+        if existing and abs(new_price - old_price) > 1e-6:
+            cur.execute(
+                "INSERT INTO price_history (item_id, old_price, new_price, user_id, changed_at) VALUES (?,?,?,?,?)",
+                (iid, old_price, new_price, user_id, cairo_now_iso())
+            )
     con.commit()
     con.close()
+
+
+def get_price_history(item_id=None):
+    con = get_db()
+    if item_id:
+        rows = con.execute("""
+            SELECT ph.*, i.code, i.name AS item_name, COALESCE(u.full_name, '—') AS user_full_name
+            FROM price_history ph
+            JOIN items i ON i.id = ph.item_id
+            LEFT JOIN users u ON u.id = ph.user_id
+            WHERE ph.item_id = ?
+            ORDER BY ph.id DESC
+        """, (item_id,)).fetchall()
+    else:
+        rows = con.execute("""
+            SELECT ph.*, i.code, i.name AS item_name, COALESCE(u.full_name, '—') AS user_full_name
+            FROM price_history ph
+            JOIN items i ON i.id = ph.item_id
+            LEFT JOIN users u ON u.id = ph.user_id
+            ORDER BY ph.id DESC
+            LIMIT 200
+        """).fetchall()
+    con.close()
+    return [dict(r) for r in rows]
 
 
 def void_item(iid, reason="إلغاء / إيقاف الصنف", user_id=None):
@@ -575,7 +623,10 @@ def rebuild_stock(con=None):
 
 # ─── المخزون والجرد والتسويات ───────────────────────────────────────────────
 
-def add_to_main_stock(item_id, qty, ref_no="", user_id=None, reason="استلام في المستودع الرئيسي"):
+def add_to_main_stock(item_id, qty, ref_no="", user_id=None, reason=""):
+    reason_text = (reason or "").strip()
+    if not reason_text:
+        raise ValueError("سبب الاستلام إجباري ولا يمكن تركه فارغاً.")
     con = get_db()
     cur = con.cursor()
     chk = _check_warehouse_writable(cur, 1, allow_closing=False)
@@ -583,7 +634,6 @@ def add_to_main_stock(item_id, qty, ref_no="", user_id=None, reason="استلا�
         con.close()
         raise ValueError(chk["msg"])
     doc_no = _generate_doc_no("REC")
-    reason_text = (reason or "").strip() or "استلام في المستودع الرئيسي"
     cur.execute(
         "INSERT INTO movements (warehouse_id, item_id, type, direction, doc_no, qty, cost, unit_cost, date, note, reason, ref_no, user_id) "
         "SELECT 1, ?, 'RECEIVED', 'IN', ?, ?, ?*unit_cost, unit_cost, ?, ?, ?, ?, ? "
@@ -734,9 +784,12 @@ def transfer(site_wid: int, item_id: int, qty: float, unit_cost: float, note="",
         con.close()
         return {"ok": False, "msg": "الرصيد في المستودع الرئيسي غير كافٍ لإتمام التحويل!"}
 
+    reason_text = (reason or note or "").strip()
+    if not reason_text:
+        return {"ok": False, "msg": "سبب التحويل إجباري ولا يمكن تركه فارغاً."}
+
     doc_no = _generate_doc_no("TRF")
     now_iso = cairo_now_iso()
-    reason_text = (reason or note or "تحويل من المستودع الرئيسي للموقع").strip()
     total_cost = qty * unit_cost
 
     # سطر 1: خروج OUT من المصدر (المستودع الرئيسي)
@@ -799,8 +852,12 @@ def record_movement(warehouse_id: int, item_id: int, mtype: str,
         con.close()
         return {"ok": False, "msg": "الرصيد في هذا المستودع غير كافٍ لإتمام العملية!"}
 
+    reason_text = (reason or note or "").strip()
+    if not reason_text:
+        con.close()
+        return {"ok": False, "msg": "سبب الحركة إجباري ولا يمكن تركه فارغاً."}
+
     now_iso = cairo_now_iso()
-    reason_text = (reason or note or mtype).strip()
     total_cost = qty * unit_cost
 
     if mtype == 'RETURNED':

@@ -35,8 +35,22 @@ app.secret_key = os.environ.get("SECRET_KEY") or secrets.token_hex(32)
 
 db.init_db()
 
-# فحص أمني عند الإقلاع: رفض التشغيل إذا وُجد أي مستخدم بكلمة مرور افتراضية
+# فحص أمني عند الإقلاع: رفض التشغيل بدون SECRET_KEY حقيقي أو إذا وُجد مستخدم بكلمة مرور افتراضية
+FORBIDDEN_SECRET_KEYS = {
+    "",
+    "CHANGE_ME_TO_A_STRONG_64_CHAR_RANDOM_HEX_SECRET",
+    "IMPACT_WH_PRODUCTION_SECRET_KEY_98721",
+    "IMPACT_WMS_CLOUD_PRODUCTION_KEY_2026",
+}
+
+
 def run_startup_security_checks():
+    sk = (os.environ.get("SECRET_KEY") or "").strip()
+    if sk in FORBIDDEN_SECRET_KEYS or len(sk) < 16:
+        raise RuntimeError(
+            "[SECURITY BOOT BLOCK] المتغير البيئي SECRET_KEY مفقود أو ضعيف! "
+            "قم بنسخ .env.example إلى .env وتعيين SECRET_KEY عشوائي قوي قبل تشغيل النظام."
+        )
     db.assert_no_default_passwords()
 
 
@@ -514,7 +528,10 @@ def storekeeper_edit_item():
                 abort(403, description="غير مسموح بتعديل سعر الوحدة إلا للأدمن أو الحسابات.")
 
     try:
-        db.update_item(iid, code, name, unit, unit_cost, category, min_alert, shelf_loc, cement_area)
+        db.update_item(
+            iid, code, name, unit, unit_cost, category, min_alert, shelf_loc, cement_area,
+            user_id=session.get("user_id")
+        )
         flash(f"✅ تم تحديث بيانات وموقع الصنف '{name}' بنجاح.", "success")
     except Exception as e:
         flash(f"خطأ: {e}", "danger")
@@ -638,13 +655,17 @@ def receive_stock():
     item_id = int(request.form.get("item_id"))
     qty     = float(request.form.get("qty", 0))
     ref_no  = request.form.get("ref_no", "")
+    reason  = (request.form.get("reason") or request.form.get("note") or "").strip()
     if qty <= 0:
         flash("الكمية يجب أن تكون أكبر من صفر.", "danger")
+        return redirect(url_for("items_page"))
+    if not reason:
+        flash("❌ سبب الاستلام إجباري ولا يمكن تركه فارغاً.", "danger")
         return redirect(url_for("items_page"))
     db.add_to_main_stock(
         item_id, qty, ref_no,
         user_id=session.get("user_id"),
-        reason=request.form.get("reason", "استلام في المستودع الرئيسي")
+        reason=reason
     )
     flash(f"✅ تم استلام {qty} وحدة في المستودع الرئيسي بنجاح.", "success")
     return redirect(url_for("items_page"))
@@ -678,7 +699,10 @@ def items_edit():
                 abort(403, description="غير مسموح بتعديل سعر الوحدة إلا للأدمن أو الحسابات.")
 
     try:
-        db.update_item(iid, code, name, unit, unit_cost, category, min_alert, shelf_loc, cement_area)
+        db.update_item(
+            iid, code, name, unit, unit_cost, category, min_alert, shelf_loc, cement_area,
+            user_id=session.get("user_id")
+        )
         flash(f"✅ تم تحديث بيانات الصنف '{name}' بنجاح.", "success")
     except Exception as e:
         flash(f"خطأ أثناء التعديل: {e}", "danger")
@@ -832,9 +856,14 @@ def transfer():
         flash("الكمية يجب أن تكون أكبر من صفر.", "danger")
         return redirect(url_for("factory_dashboard", wid=site_wid))
 
+    reason   = (request.form.get("reason") or note or "").strip()
+    if not reason:
+        flash("❌ سبب التحويل إجباري ولا يمكن تركه فارغاً.", "danger")
+        return redirect(url_for("factory_dashboard", wid=site_wid))
+
     res = db.transfer(
         site_wid, item_id, qty, unit_cost, note, ref_no,
-        user_id=session.get("user_id"), reason=request.form.get("reason", note)
+        user_id=session.get("user_id"), reason=reason
     )
     if res["ok"]:
         flash(f"✅ {res['msg']} (رقم الحركة: #{res.get('movement_id')})", "success")
@@ -868,9 +897,14 @@ def movement():
         flash("الكمية يجب أن تكون أكبر من صفر.", "danger")
         return redirect(url_for("factory_dashboard", wid=warehouse_id))
 
+    reason = (request.form.get("reason") or note or "").strip()
+    if not reason:
+        flash("❌ سبب الحركة إجباري ولا يمكن تركه فارغاً.", "danger")
+        return redirect(url_for("factory_dashboard", wid=warehouse_id))
+
     res = db.record_movement(
         warehouse_id, item_id, mtype, qty, unit_cost, note, ref_no,
-        user_id=session.get("user_id"), reason=request.form.get("reason", note)
+        user_id=session.get("user_id"), reason=reason
     )
     if res["ok"]:
         flash(f"✅ {res['msg']} (رقم الحركة: #{res.get('movement_id')})", "success")

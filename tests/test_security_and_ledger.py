@@ -77,7 +77,7 @@ class ImpactWMSTestCase(unittest.TestCase):
             self.assertRegex(r["date"], r"\+0[23]:00$")
 
         # ممنوع RETURNED على المستودع الرئيسي
-        bad_ret = self.db.record_movement(1, 1, "RETURNED", 2, 2500.0, user_id=1)
+        bad_ret = self.db.record_movement(1, 1, "RETURNED", 2, 2500.0, user_id=1, reason="تجربة")
         self.assertFalse(bad_ret["ok"])
 
         # إرجاع 2 قطعة من الموقع للرئيسي (مزدوج)
@@ -95,14 +95,14 @@ class ImpactWMSTestCase(unittest.TestCase):
     # ── 2. إعادة بناء الرصيد (rebuild_stock) والإلغاء (VOID) ────────────────
     def test_rebuild_stock_and_void_ledger(self):
         self.db.add_item("MEC-MIL-BRG-001", "رولمان بلي", "قطعة", 400.0, "MEC", 5, "B-2", "طواحين")
-        self.db.add_to_main_stock(1, 30, "PO-1", user_id=1)
+        self.db.add_to_main_stock(1, 30, "PO-1", user_id=1, reason="توريد أولي")
         wid = self.db.create_site_warehouse("مصنع أسيوط", "2026-12-05")
 
-        tr = self.db.transfer(wid, 1, 12, 400.0, user_id=1)
+        tr = self.db.transfer(wid, 1, 12, 400.0, user_id=1, reason="تجهيز عمرة")
         self.assertTrue(tr["ok"])
-        cons = self.db.record_movement(wid, 1, "CONSUMED", 5, 400.0, "تركيب", user_id=1)
+        cons = self.db.record_movement(wid, 1, "CONSUMED", 5, 400.0, "تركيب", user_id=1, reason="تركيب بالطاحونة")
         self.assertTrue(cons["ok"])
-        ret = self.db.record_movement(wid, 1, "RETURNED", 3, 400.0, "فائض", user_id=1)
+        ret = self.db.record_movement(wid, 1, "RETURNED", 3, 400.0, "فائض", user_id=1, reason="مرتجع فائض")
         self.assertTrue(ret["ok"])
 
         # إفساد جدول stock عمداً ثم إعادة بنائه من movements
@@ -155,9 +155,9 @@ class ImpactWMSTestCase(unittest.TestCase):
 
         # 4) إخفاء الأسعار تماماً عن storekeeper ومنع تعديل unit_cost
         self.db.add_item("TLS-GEN-DRL-001", "دريل هيلتي", "قطعة", 7654.32, "TLS", 2, "A-2", "عام")
-        self.db.add_to_main_stock(1, 5, "REC-2", user_id=1)
+        self.db.add_to_main_stock(1, 5, "REC-2", user_id=1, reason="توريد")
         wid = self.db.create_site_warehouse("مصنع حلوان", "2026-12-10")
-        self.db.transfer(wid, 1, 2, 7654.32, user_id=1)
+        self.db.transfer(wid, 1, 2, 7654.32, user_id=1, reason="تحويل للموقع")
 
         tok = self._login_as("storekeeper", username="keeper", user_id=4)
         for p in ("/", "/items", "/storekeeper", f"/factory/{wid}", f"/factory/{wid}/closing-report", "/reports/log", "/voucher/1"):
@@ -196,22 +196,22 @@ class ImpactWMSTestCase(unittest.TestCase):
     # ── 4. دورة حياة العمرة وتقارير الإقفال والفاقد المجمع ───────────────────
     def test_overhaul_lifecycle_and_loss_reports(self):
         self.db.add_item("TLS-KLN-AGR-001", "صاروخ جلخ 7 بوصة", "قطعة", 1000.0, "TLS", 2, "A-3", "الفرن")
-        self.db.add_to_main_stock(1, 20, "REC-3", user_id=1)
+        self.db.add_to_main_stock(1, 20, "REC-3", user_id=1, reason="توريد")
         wid = self.db.create_site_warehouse("مصنع بني سويف", "2026-12-01")
 
         # تحويل 10، إرجاع 4، تالف 2، مفقود 1 -> المتبقي (لم يرجع) = 3
-        self.assertTrue(self.db.transfer(wid, 1, 10, 1000.0, user_id=1)["ok"])
-        self.assertTrue(self.db.record_movement(wid, 1, "RETURNED", 4, 1000.0, user_id=1)["ok"])
-        self.assertTrue(self.db.record_movement(wid, 1, "DAMAGED", 2, 1000.0, user_id=1)["ok"])
-        self.assertTrue(self.db.record_movement(wid, 1, "LOSS", 1, 1000.0, user_id=1)["ok"])
+        self.assertTrue(self.db.transfer(wid, 1, 10, 1000.0, user_id=1, reason="تجهيز")["ok"])
+        self.assertTrue(self.db.record_movement(wid, 1, "RETURNED", 4, 1000.0, user_id=1, reason="مرتجع")["ok"])
+        self.assertTrue(self.db.record_movement(wid, 1, "DAMAGED", 2, 1000.0, user_id=1, reason="تلف")["ok"])
+        self.assertTrue(self.db.record_movement(wid, 1, "LOSS", 1, 1000.0, user_id=1, reason="فقد")["ok"])
 
         # التحول إلى CLOSING يمنع تحويلات جديدة لكن يسمح بالإقفال
         self.assertTrue(self.db.set_warehouse_status(wid, "CLOSING", user_id=1)["ok"])
-        self.assertFalse(self.db.transfer(wid, 1, 1, 1000.0, user_id=1)["ok"])
+        self.assertFalse(self.db.transfer(wid, 1, 1, 1000.0, user_id=1, reason="محاولة")["ok"])
 
         # الإقفال النهائي CLOSED يمنع كل الحركات الجديدة
         self.assertTrue(self.db.set_warehouse_status(wid, "CLOSED", user_id=1)["ok"])
-        self.assertFalse(self.db.record_movement(wid, 1, "RETURNED", 1, 1000.0, user_id=1)["ok"])
+        self.assertFalse(self.db.record_movement(wid, 1, "RETURNED", 1, 1000.0, user_id=1, reason="محاولة")["ok"])
 
         # تقرير الإقفال
         rep = self.db.get_overhaul_closing_report(wid)
@@ -287,10 +287,10 @@ class ImpactWMSTestCase(unittest.TestCase):
     # ── 3.5.2 قفل أمين المخزن على مخزنه + رفض الرئيسي/المقفول/بدون سبب + التسويات في تقرير الفاقد ──
     def test_item2_storekeeper_lock_and_adjustments(self):
         self.db.add_item("ADJ-001", "مفتاح ربط", "قطعة", 200.0, "TLS", 2, "A-1", "عام")
-        self.db.add_to_main_stock(1, 50, "PO-1", user_id=1)
+        self.db.add_to_main_stock(1, 50, "PO-1", user_id=1, reason="توريد")
         w1 = self.db.create_site_warehouse("مصنع 1", "2026-12-01")
         w2 = self.db.create_site_warehouse("مصنع 2", "2026-12-02")
-        self.db.transfer(w1, 1, 10, 200.0, user_id=1)
+        self.db.transfer(w1, 1, 10, 200.0, user_id=1, reason="تجهيز")
 
         # ربط أمين المخزن بالمخزن w1 فقط
         self.db.add_user("sk1", "StrongPass!1", "أمين موقع 1", "storekeeper", must_change_password=0, assigned_warehouse_id=w1)
@@ -346,7 +346,7 @@ class ImpactWMSTestCase(unittest.TestCase):
     # ── 3.5.4 تقرير الإقفال بسعر الحركة وقتها + سطر المطابقة مع الرصيد ──────
     def test_item4_closing_report_reconciliation_and_movement_price(self):
         self.db.add_item("PRC-001", "هيلتي تكسير", "قطعة", 1000.0, "TLS", 2, "A-1", "عام")
-        self.db.add_to_main_stock(1, 20, "PO-1", user_id=1)
+        self.db.add_to_main_stock(1, 20, "PO-1", user_id=1, reason="توريد")
         wid = self.db.create_site_warehouse("مصنع قنا", "2026-12-01")
 
         # تحويل 5 قطع بسعر 1000 وقت الحركة، إرجاع 2 -> متبقي 3 (قيمتها 3000 بسعر الحركة)
@@ -377,7 +377,7 @@ class ImpactWMSTestCase(unittest.TestCase):
     # ── 3.5.5 دورة حياة CLOSED صارمة + منع أي حركة على CLOSED + إزالة /items/set-qty ──
     def test_item5_strict_closed_lifecycle_and_no_set_qty(self):
         self.db.add_item("CLS-001", "بنس لحام", "قطعة", 300.0, "WLD", 2, "A-1", "عام")
-        self.db.add_to_main_stock(1, 20, "PO-1", user_id=1)
+        self.db.add_to_main_stock(1, 20, "PO-1", user_id=1, reason="توريد")
         wid = self.db.create_site_warehouse("مصنع العامرية", "2026-12-01")
         tr = self.db.transfer(wid, 1, 5, 300.0, user_id=1, reason="تجهيز")
         self.assertTrue(tr["ok"])
@@ -405,6 +405,55 @@ class ImpactWMSTestCase(unittest.TestCase):
         tok = self._login_as("admin", username="admin", user_id=1)
         r = self.client.post("/items/set-qty", data={"csrf_token": tok, "item_id": 1, "new_qty": 100})
         self.assertEqual(r.status_code, 404)
+
+    # ── 3.5.6 SECRET_KEY عند الإقلاع، Indexes، FK، price_history، reason إجباري ──
+    def test_item6_secret_key_indexes_fk_price_history_and_reason(self):
+        import sqlite3
+
+        # 1) فحص SECRET_KEY عند الإقلاع
+        old_sk = os.environ.get("SECRET_KEY")
+        try:
+            os.environ["SECRET_KEY"] = ""
+            with self.assertRaises(RuntimeError) as ctx:
+                self.app_mod.run_startup_security_checks()
+            self.assertIn("SECRET_KEY", str(ctx.exception))
+        finally:
+            if old_sk is not None:
+                os.environ["SECRET_KEY"] = old_sk
+            else:
+                os.environ.pop("SECRET_KEY", None)
+
+        # 2) PRAGMA foreign_keys=ON + الفهارس على movements
+        con = self.db.get_db()
+        fk = con.execute("PRAGMA foreign_keys;").fetchone()[0]
+        self.assertEqual(fk, 1)
+        idx_names = {r["name"] for r in con.execute("PRAGMA index_list('movements');").fetchall()}
+        self.assertIn("idx_movements_wh_item_date", idx_names)
+        self.assertIn("idx_movements_doc_no", idx_names)
+        with self.assertRaises(sqlite3.IntegrityError):
+            con.execute(
+                "INSERT INTO movements (warehouse_id, item_id, type, direction, doc_no, qty, cost, unit_cost, date) "
+                "VALUES (99999, 99999, 'RECEIVED', 'IN', 'X', 1, 1, 1, '2026-12-01')"
+            )
+        con.close()
+
+        # 3) جدول price_history يسجل تغييرات السعر
+        self.db.add_item("PH-001", "أسطوانة جلخ", "قطعة", 50.0, "CON", 10, "B-1", "عام")
+        self.db.update_item(1, "PH-001", "أسطوانة جلخ", "قطعة", unit_cost=65.0, user_id=1)
+        hist = self.db.get_price_history(1)
+        self.assertEqual(len(hist), 1)
+        self.assertEqual(hist[0]["old_price"], 50.0)
+        self.assertEqual(hist[0]["new_price"], 65.0)
+        self.assertEqual(hist[0]["user_id"], 1)
+
+        # 4) reason إجباري في كل دوال الحركة (ممنوع default)
+        with self.assertRaises(ValueError):
+            self.db.add_to_main_stock(1, 10, "PO-X", user_id=1, reason="")
+        self.db.add_to_main_stock(1, 10, "PO-X", user_id=1, reason="توريد معتمد")
+        wid = self.db.create_site_warehouse("مصنع اختبار", "2026-12-01")
+        self.assertFalse(self.db.transfer(wid, 1, 2, 65.0, user_id=1, reason="")["ok"])
+        self.assertTrue(self.db.transfer(wid, 1, 2, 65.0, user_id=1, reason="تجهيز موقع")["ok"])
+        self.assertFalse(self.db.record_movement(wid, 1, "CONSUMED", 1, 65.0, user_id=1, reason="")["ok"])
 
 
 if __name__ == "__main__":
