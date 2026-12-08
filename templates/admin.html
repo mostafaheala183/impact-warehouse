@@ -93,6 +93,8 @@
                     <span class="badge bg-danger">👑 مدير عام (Admin)</span>
                   {% elif u.role == 'manager' %}
                     <span class="badge bg-primary">📊 مدير (Manager)</span>
+                  {% elif u.role == 'accounts' %}
+                    <span class="badge bg-info text-dark">💰 حسابات (Accounts)</span>
                   {% else %}
                     <span class="badge bg-success">📦 أمين مستودع (Storekeeper)</span>
                   {% endif %}
@@ -103,9 +105,10 @@
                     <i class="bi bi-key-fill"></i> تغيير كلمة السر
                   </button>
                   {% if u.username != 'admin' %}
-                  <a href="{{ url_for('admin_delete_user', uid=u.id) }}" class="btn btn-sm btn-outline-danger" onclick="return confirm('هل أنت متأكد من حذف هذا المستخدم؟')">
-                    <i class="bi bi-trash"></i>
-                  </a>
+                  <form method="POST" action="{{ url_for('admin_delete_user', uid=u.id) }}" class="d-inline" onsubmit="return confirm('هل أنت متأكد من حذف هذا المستخدم؟')">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
+                    <button type="submit" class="btn btn-sm btn-outline-danger"><i class="bi bi-trash"></i></button>
+                  </form>
                   {% endif %}
                 </td>
               </tr>
@@ -154,12 +157,13 @@
                 {% if w.is_main %}رئيسي{% else %}موقع فرعي{% endif %}
               </span>
               {% if not w.is_main %}
-              <a href="{{ url_for('warehouse_delete', wid=w.id) }}"
-                 class="btn btn-sm btn-outline-danger py-0 px-1"
-                 title="حذف هذا الموقع"
-                 onclick="return confirm('⚠️ هل أنت متأكد من حذف مستودع الموقع ({{ w.factory }}) بالكامل؟')">
-                <i class="bi bi-trash"></i>
-              </a>
+              <form method="POST" action="{{ url_for('warehouse_delete', wid=w.id) }}" class="d-inline"
+                    onsubmit="return confirm('⚠️ هل أنت متأكد من حذف مستودع الموقع ({{ w.factory }}) بالكامل؟')">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
+                <button type="submit" class="btn btn-sm btn-outline-danger py-0 px-1" title="حذف هذا الموقع">
+                  <i class="bi bi-trash"></i>
+                </button>
+              </form>
               {% endif %}
             </div>
           </div>
@@ -174,6 +178,7 @@
 <div class="modal fade" id="addUserModal" tabindex="-1">
   <div class="modal-dialog">
     <form method="POST" action="{{ url_for('admin_add_user') }}" class="modal-content">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
       <div class="modal-header">
         <h5 class="modal-title"><i class="bi bi-person-plus me-2"></i>إضافة مستخدم جديد</h5>
         <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
@@ -195,6 +200,7 @@
           <label class="form-label fw-bold">الدور والصلاحية</label>
           <select name="role" class="form-select" required>
             <option value="storekeeper">📦 أمين مستودع (الجرد، الاستلام، التحويلات، تعديل الكميات)</option>
+            <option value="accounts">💰 حسابات (مراجعة التكاليف، الأسعار، التقارير المالية)</option>
             <option value="manager">📊 مدير (التقارير التنفيذية، المؤشرات المالية، التحليلات)</option>
             <option value="admin">👑 مدير عام / أدمن (كل الصلاحيات + إدارة المستخدمين)</option>
           </select>
@@ -212,6 +218,7 @@
 <div class="modal fade" id="passModal" tabindex="-1">
   <div class="modal-dialog">
     <form method="POST" action="{{ url_for('admin_update_password') }}" class="modal-content">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
       <input type="hidden" name="user_id" id="passUserId"/>
       <div class="modal-header">
         <h5 class="modal-title"><i class="bi bi-key me-2"></i>تغيير كلمة السر لـ <span id="passUsername"></span></h5>

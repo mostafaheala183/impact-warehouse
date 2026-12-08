@@ -74,12 +74,13 @@ def init_db():
         );
 
         CREATE TABLE IF NOT EXISTS users (
-            id            INTEGER PRIMARY KEY AUTOINCREMENT,
-            username      TEXT UNIQUE NOT NULL,
-            password_hash TEXT NOT NULL,
-            full_name     TEXT NOT NULL,
-            role          TEXT NOT NULL,  -- 'admin' | 'manager' | 'storekeeper'
-            created_at    TEXT NOT NULL DEFAULT (datetime('now'))
+            id                   INTEGER PRIMARY KEY AUTOINCREMENT,
+            username             TEXT UNIQUE NOT NULL,
+            password_hash        TEXT NOT NULL,
+            full_name            TEXT NOT NULL,
+            role                 TEXT NOT NULL,  -- 'admin' | 'manager' | 'accounts' | 'storekeeper'
+            must_change_password INTEGER NOT NULL DEFAULT 0,
+            created_at           TEXT NOT NULL DEFAULT (datetime('now'))
         );
     """)
 
@@ -94,20 +95,33 @@ def init_db():
         except sqlite3.OperationalError:
             pass
 
+    try:
+        cur.execute("ALTER TABLE users ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0;")
+    except sqlite3.OperationalError:
+        pass
+
     # المستودع الرئيسي الدائم
     cur.execute("""
         INSERT OR IGNORE INTO warehouses (id, name, type, factory, overhaul_date, is_main)
         VALUES (1, 'IMPACT HQ - Main Warehouse', 'MAIN', 'HQ', '', 1)
     """)
 
-    # الحسابات الافتراضية
+    # الحسابات الافتراضية (تُجبر على تغيير كلمة المرور عند أول دخول)
     default_users = [
-        ('admin', generate_password_hash('admin123'), 'مدير النظام (الأدمن)', 'admin'),
-        ('manager', generate_password_hash('manager123'), 'المدير العام (التقارير التنفيذية)', 'manager'),
-        ('keeper', generate_password_hash('keeper123'), 'أمين المستودع (الجرد والعمليات)', 'storekeeper'),
+        ('admin', 'admin123', 'مدير النظام (الأدمن)', 'admin'),
+        ('manager', 'manager123', 'المدير العام (التقارير التنفيذية)', 'manager'),
+        ('accounts', 'accounts123', 'قسم الحسابات والتكاليف', 'accounts'),
+        ('keeper', 'keeper123', 'أمين المستودع (الجرد والعمليات)', 'storekeeper'),
     ]
-    for u, p, fn, r in default_users:
-        cur.execute("INSERT OR IGNORE INTO users (username, password_hash, full_name, role) VALUES (?,?,?,?)", (u, p, fn, r))
+    for u, raw_pw, fn, r in default_users:
+        cur.execute(
+            "INSERT OR IGNORE INTO users (username, password_hash, full_name, role, must_change_password) VALUES (?,?,?,?,1)",
+            (u, generate_password_hash(raw_pw), fn, r)
+        )
+        # إذا كان المستخدم موجوداً مسبقاً وما زال يستخدم كلمة المرور الافتراضية، أجبره على تغييرها
+        existing = cur.execute("SELECT id, password_hash FROM users WHERE username=?", (u,)).fetchone()
+        if existing and check_password_hash(existing["password_hash"], raw_pw):
+            cur.execute("UPDATE users SET must_change_password=1 WHERE id=?", (existing["id"],))
 
     con.commit()
     con.close()
@@ -131,28 +145,36 @@ def get_user_by_id(uid):
     return dict(user) if user else None
 
 
+VALID_ROLES = ("admin", "manager", "accounts", "storekeeper")
+
+
 def get_all_users():
     con = get_db()
-    users = con.execute("SELECT id, username, full_name, role, created_at FROM users ORDER BY id").fetchall()
+    users = con.execute("SELECT id, username, full_name, role, must_change_password, created_at FROM users ORDER BY id").fetchall()
     con.close()
     return [dict(u) for u in users]
 
 
-def add_user(username, password, full_name, role):
+def add_user(username, password, full_name, role, must_change_password=1):
+    if role not in VALID_ROLES:
+        raise ValueError(f"دور غير صالح: {role}")
     con = get_db()
     p_hash = generate_password_hash(password)
     con.execute(
-        "INSERT INTO users (username, password_hash, full_name, role) VALUES (?,?,?,?)",
-        (username, p_hash, full_name, role)
+        "INSERT INTO users (username, password_hash, full_name, role, must_change_password) VALUES (?,?,?,?,?)",
+        (username, p_hash, full_name, role, int(bool(must_change_password)))
     )
     con.commit()
     con.close()
 
 
-def update_user_password(uid, new_password):
+def update_user_password(uid, new_password, must_change_password=0):
     con = get_db()
     p_hash = generate_password_hash(new_password)
-    con.execute("UPDATE users SET password_hash=? WHERE id=?", (p_hash, uid))
+    con.execute(
+        "UPDATE users SET password_hash=?, must_change_password=? WHERE id=?",
+        (p_hash, int(bool(must_change_password)), uid)
+    )
     con.commit()
     con.close()
 
@@ -257,12 +279,18 @@ def get_item(iid):
     return row
 
 
-def update_item(iid, code, name, unit, unit_cost, category, min_alert_qty=10, shelf_location="", cement_area="عام لكل الخطوط"):
+def update_item(iid, code, name, unit, unit_cost=None, category="General", min_alert_qty=10, shelf_location="", cement_area="عام لكل الخطوط"):
     con = get_db()
-    con.execute(
-        "UPDATE items SET code=?, name=?, unit=?, unit_cost=?, category=?, min_alert_qty=?, shelf_location=?, cement_area=? WHERE id=?",
-        (code, name, unit, unit_cost, category, min_alert_qty, shelf_location, cement_area, iid)
-    )
+    if unit_cost is None:
+        con.execute(
+            "UPDATE items SET code=?, name=?, unit=?, category=?, min_alert_qty=?, shelf_location=?, cement_area=? WHERE id=?",
+            (code, name, unit, category, min_alert_qty, shelf_location, cement_area, iid)
+        )
+    else:
+        con.execute(
+            "UPDATE items SET code=?, name=?, unit=?, unit_cost=?, category=?, min_alert_qty=?, shelf_location=?, cement_area=? WHERE id=?",
+            (code, name, unit, unit_cost, category, min_alert_qty, shelf_location, cement_area, iid)
+        )
     con.commit()
     con.close()
 

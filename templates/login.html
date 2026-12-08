@@ -13,6 +13,7 @@
       </div>
       <div class="card-body p-4">
         <form method="POST" action="{{ url_for('login') }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
           <div class="mb-3">
             <label class="form-label fw-bold small">اسم المستخدم</label>
             <div class="input-group">
@@ -39,8 +40,10 @@
           <ul class="list-unstyled mb-0" style="font-size: 0.85rem;">
             <li class="mb-1">👑 <strong>الآدمن:</strong> <code>admin</code> / <code>admin123</code></li>
             <li class="mb-1">📊 <strong>المدير:</strong> <code>manager</code> / <code>manager123</code></li>
+            <li class="mb-1">💰 <strong>الحسابات:</strong> <code>accounts</code> / <code>accounts123</code></li>
             <li>📦 <strong>أمين المستودع:</strong> <code>keeper</code> / <code>keeper123</code></li>
           </ul>
+          <div class="text-muted mt-2" style="font-size: 0.78rem;">* يُطلب تغيير كلمة المرور الافتراضية تلقائياً عند أول دخول.</div>
         </div>
       </div>
     </div>

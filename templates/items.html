@@ -51,9 +51,13 @@
             <th>المنطقة بمصنع الأسمنت</th>
             <th><i class="bi bi-geo-alt-fill text-danger me-1"></i>مكان الرف / التخزين</th>
             <th>الوحدة</th>
+            {% if can_view_prices %}
             <th class="text-center">سعر الوحدة</th>
+            {% endif %}
             <th class="text-center">الرصيد الرئيسي</th>
+            {% if can_view_prices %}
             <th class="text-center">القيمة الإجمالية</th>
+            {% endif %}
             <th class="text-center" style="width: 220px;">التحكم والتعديل</th>
           </tr>
         </thead>
@@ -73,7 +77,9 @@
               {% endif %}
             </td>
             <td>{{ s.unit }}</td>
+            {% if can_view_prices %}
             <td class="text-center">{{ "{:,.2f}".format(s.unit_cost) }} ج.م</td>
+            {% endif %}
             <td class="text-center {% if s.qty<=0 %}text-danger fw-bold{% endif %}">
               {% if s.qty <= 0 %}
               <i class="bi bi-exclamation-triangle-fill text-danger me-1"></i>نافد
@@ -81,28 +87,36 @@
               {{ "{:,.2f}".format(s.qty) }}
               {% endif %}
             </td>
+            {% if can_view_prices %}
             <td class="text-center fw-bold text-primary">{{ "{:,.2f}".format(s.total_value) }} ج.م</td>
+            {% endif %}
             <td class="text-center">
               <!-- زر التعديل الشامل -->
               <button class="btn btn-sm btn-outline-primary py-0 px-2" title="تعديل بيانات الصنف ومكانه"
                       data-bs-toggle="modal" data-bs-target="#editItemPageModal"
-                      onclick="openItemEdit('{{ s.id }}', '{{ s.code }}', '{{ s.name }}', '{{ s.unit }}', '{{ s.unit_cost }}', '{{ s.category }}', '{{ s.min_alert_qty }}', '{{ s.shelf_location }}', '{{ s.cement_area }}')">
+                      onclick="openItemEdit('{{ s.id }}', '{{ s.code }}', '{{ s.name }}', '{{ s.unit }}', '{{ s.unit_cost if can_edit_prices else '' }}', '{{ s.category }}', '{{ s.min_alert_qty }}', '{{ s.shelf_location }}', '{{ s.cement_area }}')">
                 <i class="bi bi-pencil-square"></i> تعديل
               </button>
 
+              {% if current_user.role in ('admin', 'storekeeper') %}
               <!-- زر تعديل الرصيد المباشر -->
               <button class="btn btn-sm btn-outline-warning text-dark py-0 px-2" title="تعديل الكمية مباشرة (زيادة أو إنقاص)"
                       data-bs-toggle="modal" data-bs-target="#setQtyModal"
                       onclick="openSetQty('{{ s.id }}', '{{ s.name }}', '{{ s.qty }}', '{{ s.unit }}')">
                 <i class="bi bi-hash"></i> الرصيد
               </button>
+              {% endif %}
 
-              <!-- زر الحذف النهائي -->
-              <a href="{{ url_for('items_delete', iid=s.id) }}" class="btn btn-sm btn-outline-danger py-0 px-2"
-                 title="حذف الصنف نهائياً"
-                 onclick="return confirm('⚠️ تحذير: هل أنت متأكد من حذف الصنف ({{ s.name }}) نهائياً من المستودع؟')">
-                <i class="bi bi-trash"></i>
-              </a>
+              {% if current_user.role == 'admin' %}
+              <!-- زر الحذف النهائي (POST) -->
+              <form method="POST" action="{{ url_for('items_delete', iid=s.id) }}" class="d-inline"
+                    onsubmit="return confirm('⚠️ تحذير: هل أنت متأكد من حذف الصنف ({{ s.name }}) نهائياً من المستودع؟')">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
+                <button type="submit" class="btn btn-sm btn-outline-danger py-0 px-2" title="حذف الصنف نهائياً">
+                  <i class="bi bi-trash"></i>
+                </button>
+              </form>
+              {% endif %}
             </td>
           </tr>
           {% else %}
@@ -114,7 +128,7 @@
           </tr>
           {% endfor %}
         </tbody>
-        {% if main_stock %}
+        {% if main_stock and can_view_prices %}
         <tfoot>
           <tr class="table-warning">
             <th colspan="9" class="text-center fw-bold">إجمالي قيمة المستودع الرئيسي</th>
@@ -134,6 +148,7 @@
 <div class="modal fade" id="addItemModal" tabindex="-1">
   <div class="modal-dialog modal-lg">
     <form method="POST" action="{{ url_for('add_item') }}" class="modal-content">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
       <div class="modal-header">
         <h5 class="modal-title"><i class="bi bi-qr-code me-2"></i>تكويد وإضافة صنف جديد (مصانع الأسمنت)</h5>
         <button class="btn-close" data-bs-dismiss="modal"></button>
@@ -239,10 +254,12 @@
           <label class="form-label fw-bold">وحدة القياس <span class="text-danger">*</span></label>
           <input type="text" name="unit" class="form-control" placeholder="قطعة / طقم / متر..." value="قطعة" required/>
         </div>
+        {% if can_edit_prices %}
         <div class="col-4">
           <label class="form-label fw-bold">سعر الوحدة (ج.م)</label>
           <input type="number" name="unit_cost" class="form-control" value="0" min="0" step="any" placeholder="0.00"/>
         </div>
+        {% endif %}
         <div class="col-4">
           <label class="form-label fw-bold">حد أدنى للتنبيه</label>
           <input type="number" name="min_alert_qty" class="form-control" value="5" min="0" step="any"/>
@@ -262,6 +279,7 @@
 <div class="modal fade" id="receiveModal" tabindex="-1">
   <div class="modal-dialog">
     <form method="POST" action="{{ url_for('receive_stock') }}" class="modal-content">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
       <div class="modal-header">
         <h5 class="modal-title">
           <i class="bi bi-box-arrow-in-down me-2"></i>استلام بضاعة في المستودع الرئيسي
@@ -301,6 +319,7 @@
 <div class="modal fade" id="editItemPageModal" tabindex="-1">
   <div class="modal-dialog modal-lg">
     <form method="POST" action="{{ url_for('items_edit') }}" class="modal-content">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
       <input type="hidden" name="item_id" id="editItemPageId"/>
       <div class="modal-header bg-primary text-white">
         <h5 class="modal-title"><i class="bi bi-pencil-square me-2"></i>تعديل بيانات الصنف ومكانه بالرف</h5>
@@ -331,10 +350,12 @@
           <label class="form-label fw-bold">الوحدة</label>
           <input type="text" name="unit" id="editItemPageUnit" class="form-control" required/>
         </div>
+        {% if can_edit_prices %}
         <div class="col-4">
           <label class="form-label fw-bold">سعر الوحدة (ج.م)</label>
           <input type="number" step="any" min="0" name="unit_cost" id="editItemPageCost" class="form-control" required/>
         </div>
+        {% endif %}
         <div class="col-4">
           <label class="form-label fw-bold">حد التنبيه للطلب</label>
           <input type="number" step="any" min="0" name="min_alert_qty" id="editItemPageAlert" class="form-control" required/>
@@ -352,6 +373,7 @@
 <div class="modal fade" id="setQtyModal" tabindex="-1">
   <div class="modal-dialog">
     <form method="POST" action="{{ url_for('items_set_qty') }}" class="modal-content">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
       <input type="hidden" name="item_id" id="setQtyItemId"/>
       <div class="modal-header bg-warning text-dark">
         <h5 class="modal-title fw-bold"><i class="bi bi-hash me-2"></i>تعديل رصيد: <span id="setQtyItemName"></span></h5>
@@ -388,7 +410,8 @@ function openItemEdit(id, code, name, unit, cost, category, minAlert, shelfLoc, 
   document.getElementById('editItemPageCode').value = code;
   document.getElementById('editItemPageName').value = name;
   document.getElementById('editItemPageUnit').value = unit;
-  document.getElementById('editItemPageCost').value = cost;
+  const costEl = document.getElementById('editItemPageCost');
+  if (costEl) costEl.value = cost;
   document.getElementById('editItemPageCategory').value = category;
   document.getElementById('editItemPageAlert').value = minAlert;
   document.getElementById('editItemPageShelf').value = shelfLoc || '';

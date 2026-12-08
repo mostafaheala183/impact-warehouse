@@ -145,8 +145,10 @@
         <th>اسم القطعة / الصنف</th>
         <th>الوحدة</th>
         <th class="center">الكمية</th>
+        {% if can_view_prices %}
         <th class="center">سعر الوحدة</th>
         <th class="center">القيمة الإجمالية</th>
+        {% endif %}
       </tr>
     </thead>
     <tbody>
@@ -155,8 +157,10 @@
         <td><strong>{{ mov.item_name }}</strong></td>
         <td>{{ mov.unit }}</td>
         <td class="center fs-5">{{ "{:,.2f}".format(mov.qty) }}</td>
+        {% if can_view_prices %}
         <td class="center">{{ "{:,.2f}".format(mov.unit_cost) }} ج.م</td>
         <td class="cost fs-5">{{ "{:,.2f}".format(mov.cost) }} ج.م</td>
+        {% endif %}
       </tr>
     </tbody>
   </table>

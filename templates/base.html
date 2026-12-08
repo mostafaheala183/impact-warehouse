@@ -129,7 +129,9 @@
 
   <ul class="nav flex-column mt-2 pb-4">
     <!-- الشاشات المخصصة للأدوار -->
+    {% if current_user %}
     <li class="nav-section">الشاشات المخصصة</li>
+    {% if current_user.role == 'admin' %}
     <li class="nav-item">
       <a href="{{ url_for('admin_dashboard') }}"
          class="nav-link {% if request.endpoint=='admin_dashboard' %}active{% endif %}"
@@ -137,13 +139,17 @@
         <i class="bi bi-shield-shaded"></i> 👑 شاشة الأدمن (المسؤول)
       </a>
     </li>
+    {% endif %}
+    {% if current_user.role in ('admin', 'manager', 'accounts') %}
     <li class="nav-item">
       <a href="{{ url_for('manager_dashboard') }}"
          class="nav-link {% if request.endpoint=='manager_dashboard' %}active{% endif %}"
          style="color: #64dfdf;">
-        <i class="bi bi-graph-up-arrow"></i> 📊 شاشة المدير (التقارير)
+        <i class="bi bi-graph-up-arrow"></i> 📊 شاشة المدير والحسابات
       </a>
     </li>
+    {% endif %}
+    {% if current_user.role in ('admin', 'storekeeper') %}
     <li class="nav-item">
       <a href="{{ url_for('storekeeper_dashboard') }}"
          class="nav-link {% if request.endpoint=='storekeeper_dashboard' %}active{% endif %}"
@@ -151,6 +157,7 @@
         <i class="bi bi-clipboard2-check-fill"></i> 📦 مسؤول المخزن والجرد
       </a>
     </li>
+    {% endif %}
 
     <!-- القوائم العامة -->
     <li class="nav-section mt-2">القوائم العامة للمخازن</li>
@@ -166,12 +173,14 @@
         <i class="bi bi-box2-fill"></i> الأصناف والمخزون
       </a>
     </li>
+    {% if can_view_prices %}
     <li class="nav-item">
       <a href="{{ url_for('reports') }}"
          class="nav-link {% if request.endpoint=='reports' %}active{% endif %}">
         <i class="bi bi-bar-chart-fill"></i> تقارير التكاليف
       </a>
     </li>
+    {% endif %}
     <li class="nav-item">
       <a href="{{ url_for('movement_log') }}"
          class="nav-link {% if request.endpoint=='movement_log' %}active{% endif %}">
@@ -194,12 +203,15 @@
     </li>
     {% endfor %}
 
+    {% if current_user.role in ('admin', 'manager', 'storekeeper') %}
     <li class="nav-item mt-3">
       <a href="#" class="nav-link" style="color:var(--accent);"
          data-bs-toggle="modal" data-bs-target="#newSiteModal">
         <i class="bi bi-plus-circle-fill"></i> إنشاء موقع جديد
       </a>
     </li>
+    {% endif %}
+    {% endif %}
   </ul>
 </nav>
 
@@ -219,10 +231,12 @@
       </a>
       {% endif %}
 
-      <!-- نسخة احتياطية -->
+      <!-- نسخة احتياطية (للأدمن فقط) -->
+      {% if current_user and current_user.role == 'admin' %}
       <a href="{{ url_for('download_backup') }}" class="btn btn-sm btn-outline-primary" title="تحميل نسخة احتياطية فوراً">
         <i class="bi bi-cloud-arrow-down-fill me-1"></i>نسخة احتياطية
       </a>
+      {% endif %}
 
       <!-- بيانات المستخدم وتسجيل الدخول -->
       {% if current_user %}
@@ -232,9 +246,16 @@
           <span class="badge bg-secondary ms-1">{{ current_user.role }}</span>
         </button>
         <ul class="dropdown-menu dropdown-menu-end shadow-sm small text-end">
+          {% if current_user.role == 'admin' %}
           <li><a class="dropdown-item" href="{{ url_for('admin_dashboard') }}"><i class="bi bi-shield-shaded me-1"></i>لوحة الأدمن</a></li>
-          <li><a class="dropdown-item" href="{{ url_for('manager_dashboard') }}"><i class="bi bi-graph-up-arrow me-1"></i>لوحة المدير</a></li>
+          {% endif %}
+          {% if current_user.role in ('admin', 'manager', 'accounts') %}
+          <li><a class="dropdown-item" href="{{ url_for('manager_dashboard') }}"><i class="bi bi-graph-up-arrow me-1"></i>لوحة المدير والحسابات</a></li>
+          {% endif %}
+          {% if current_user.role in ('admin', 'storekeeper') %}
           <li><a class="dropdown-item" href="{{ url_for('storekeeper_dashboard') }}"><i class="bi bi-clipboard2-check me-1"></i>شاشة أمين المخزن</a></li>
+          {% endif %}
+          <li><a class="dropdown-item" href="{{ url_for('change_password') }}"><i class="bi bi-key me-1"></i>تغيير كلمة المرور</a></li>
           <li><hr class="dropdown-divider"></li>
           <li><a class="dropdown-item text-danger" href="{{ url_for('logout') }}"><i class="bi bi-box-arrow-right me-1"></i>تسجيل الخروج</a></li>
         </ul>
@@ -271,6 +292,7 @@
 <div class="modal fade" id="newSiteModal" tabindex="-1">
   <div class="modal-dialog">
     <form method="POST" action="{{ url_for('new_site') }}" class="modal-content">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
       <div class="modal-header">
         <h5 class="modal-title"><i class="bi bi-plus-circle me-2"></i>إنشاء مستودع موقع جديد</h5>
         <button type="button" class="btn-close" data-bs-dismiss="modal"></button>

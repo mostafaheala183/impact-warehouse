@@ -40,9 +40,11 @@
           <div class="fw-bold" style="color:{{ color }}; font-size:1rem;">
             {{ "{:,.2f}".format(s[key].qty) }} وحدة
           </div>
+          {% if can_view_prices %}
           <div class="small" style="color:{{ color }}; opacity:.8;">
             {{ "{:,.2f}".format(s[key].cost) }} ج.م
           </div>
+          {% endif %}
         </div>
       </div>
     </div>
@@ -77,16 +79,19 @@
        class="btn btn-outline-primary">
       <i class="bi bi-clock-history me-1"></i>السجل الكامل
     </a>
-    {% if not warehouse.is_main %}
+    {% if not warehouse.is_main and current_user.role in ('admin', 'manager') %}
     <button class="btn btn-outline-secondary ms-auto" data-bs-toggle="modal" data-bs-target="#editWhModal" title="تعديل اسم وتاريخ الموقع">
       <i class="bi bi-pencil-square me-1"></i>تعديل بيانات الموقع
     </button>
-    <a href="{{ url_for('warehouse_delete', wid=warehouse.id) }}"
-       class="btn btn-outline-danger"
-       title="حذف الموقع بالكامل"
-       onclick="return confirm('⚠️ تحذير: هل أنت متأكد من حذف مستودع الموقع ({{ warehouse.factory }}) بالكامل مع كافة سجلاته وحركاته؟')">
-      <i class="bi bi-trash me-1"></i>حذف الموقع
-    </a>
+    {% endif %}
+    {% if not warehouse.is_main and current_user.role == 'admin' %}
+    <form method="POST" action="{{ url_for('warehouse_delete', wid=warehouse.id) }}" class="d-inline"
+          onsubmit="return confirm('⚠️ تحذير: هل أنت متأكد من حذف مستودع الموقع ({{ warehouse.factory }}) بالكامل مع كافة سجلاته وحركاته؟')">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
+      <button type="submit" class="btn btn-outline-danger" title="حذف الموقع بالكامل">
+        <i class="bi bi-trash me-1"></i>حذف الموقع
+      </button>
+    </form>
     {% endif %}
   </div>
 </div>
@@ -113,8 +118,10 @@
                 <th>الفئة</th>
                 <th>الوحدة</th>
                 <th class="text-center">الكمية الموجودة</th>
+                {% if can_view_prices %}
                 <th class="text-center">سعر الوحدة</th>
                 <th class="text-center">القيمة الإجمالية</th>
+                {% endif %}
               </tr>
             </thead>
             <tbody>
@@ -137,13 +144,16 @@
                   {% endif %}
                   {{ "{:,.2f}".format(item.qty) }}
                 </td>
+                {% if can_view_prices %}
                 <td class="text-center">{{ "{:,.2f}".format(item.unit_cost) }}</td>
                 <td class="text-center fw-bold text-primary">
                   {{ "{:,.2f}".format(item.total_value) }}
                 </td>
+                {% endif %}
               </tr>
               {% endfor %}
             </tbody>
+            {% if can_view_prices %}
             <tfoot>
               <tr class="table-primary">
                 <th colspan="7" class="text-center">إجمالي قيمة المخزون</th>
@@ -152,6 +162,7 @@
                 </th>
               </tr>
             </tfoot>
+            {% endif %}
           </table>
         </div>
         {% else %}
@@ -166,6 +177,7 @@
   </div>
 
   <!-- ══ الرسم البياني الدائري ══ -->
+  {% if can_view_prices %}
   <div class="col-lg-4">
     <div class="card border-0 shadow-sm h-100">
       <div class="section-header">
@@ -200,6 +212,7 @@
       </div>
     </div>
   </div>
+  {% endif %}
 </div>
 
 <!-- ══ سجل الحركات الأخيرة ════════════════════════════════════════════════ -->
@@ -220,8 +233,10 @@
             <th>الكود</th>
             <th>الصنف</th>
             <th class="text-center">الكمية</th>
+            {% if can_view_prices %}
             <th class="text-center">سعر الوحدة</th>
             <th class="text-center">التكلفة الإجمالية</th>
+            {% endif %}
             <th>رقم المرجع</th>
             <th>الملاحظة</th>
             <th class="text-center">الإذن</th>
@@ -247,8 +262,10 @@
               <td><code>{{ m.code }}</code></td>
               <td>{{ m.item_name }}</td>
               <td class="text-center">{{ "{:,.2f}".format(m.qty) }}</td>
+              {% if can_view_prices %}
               <td class="text-center">{{ "{:,.2f}".format(m.unit_cost) }}</td>
               <td class="text-center fw-semibold">{{ "{:,.2f}".format(m.cost) }}</td>
+              {% endif %}
               <td class="small"><code>{{ m.ref_no or '—' }}</code></td>
               <td class="small text-muted">{{ m.note or '—' }}</td>
               <td class="text-center">
@@ -268,6 +285,7 @@
 </div>
 
 <!-- ══ تقرير التكاليف التفصيلي ════════════════════════════════════════════ -->
+{% if can_view_prices %}
 <div class="card border-0 shadow-sm">
   <div class="section-header">
     <i class="bi bi-receipt accent"></i>
@@ -330,6 +348,7 @@
     {% endif %}
   </div>
 </div>
+{% endif %}
 
 <!-- ════════════════════ المودالات ══════════════════════════════════════════ -->
 
@@ -337,6 +356,7 @@
 <div class="modal fade" id="transferModal" tabindex="-1">
   <div class="modal-dialog">
     <form method="POST" action="{{ url_for('transfer') }}" class="modal-content">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
       <input type="hidden" name="site_wid" value="{{ warehouse.id }}"/>
       <div class="modal-header">
         <h5 class="modal-title">
@@ -355,7 +375,7 @@
           <select name="item_id" class="form-select" required onchange="updateUnitCost(this,'txUnitCost')">
             <option value="">– اختر صنفاً –</option>
             {% for item in items %}
-            <option value="{{ item.id }}" data-cost="{{ item.unit_cost }}">
+            <option value="{{ item.id }}" {% if can_edit_prices %}data-cost="{{ item.unit_cost }}"{% endif %}>
               {{ item.code }} – {{ item.name }} ({{ item.unit }})
             </option>
             {% endfor %}
@@ -367,11 +387,13 @@
             <input type="number" name="qty" class="form-control"
                    min="0.001" step="any" placeholder="0" required/>
           </div>
+          {% if can_edit_prices %}
           <div class="col">
             <label class="form-label fw-bold">سعر الوحدة</label>
             <input type="number" name="unit_cost" id="txUnitCost" class="form-control"
                    min="0" step="any" placeholder="0.00" required/>
           </div>
+          {% endif %}
         </div>
         <div class="mb-3 mt-2">
           <label class="form-label fw-bold">رقم المرجع / أمر الشراء</label>
@@ -398,6 +420,7 @@
 <div class="modal fade" id="moveModal" tabindex="-1">
   <div class="modal-dialog">
     <form method="POST" action="{{ url_for('movement') }}" class="modal-content">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
       <input type="hidden" name="warehouse_id" value="{{ warehouse.id }}"/>
       <div class="modal-header" id="moveModalHeader">
         <h5 class="modal-title" id="moveModalTitle">تسجيل حركة</h5>
@@ -411,7 +434,7 @@
           <select name="item_id" class="form-select" required onchange="updateUnitCost(this,'mvUnitCost')">
             <option value="">– اختر صنفاً –</option>
             {% for item in items %}
-            <option value="{{ item.id }}" data-cost="{{ item.unit_cost }}">
+            <option value="{{ item.id }}" {% if can_edit_prices %}data-cost="{{ item.unit_cost }}"{% endif %}>
               {{ item.code }} – {{ item.name }} ({{ item.unit }})
             </option>
             {% endfor %}
@@ -423,11 +446,13 @@
             <input type="number" name="qty" class="form-control"
                    min="0.001" step="any" placeholder="0" required/>
           </div>
+          {% if can_edit_prices %}
           <div class="col">
             <label class="form-label fw-bold">سعر الوحدة</label>
             <input type="number" name="unit_cost" id="mvUnitCost" class="form-control"
                    min="0" step="any" placeholder="0.00" required/>
           </div>
+          {% endif %}
         </div>
         <div class="mb-3 mt-2">
           <label class="form-label fw-bold">رقم المرجع / أمر العمل</label>
@@ -456,6 +481,7 @@
 <div class="modal fade" id="editWhModal" tabindex="-1">
   <div class="modal-dialog">
     <form method="POST" action="{{ url_for('warehouse_edit') }}" class="modal-content">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
       <input type="hidden" name="warehouse_id" value="{{ warehouse.id }}"/>
       <div class="modal-header bg-dark text-white">
         <h5 class="modal-title"><i class="bi bi-pencil-square me-2"></i>تعديل بيانات الموقع / المصنع</h5>
@@ -481,41 +507,46 @@
 {% endif %}
 
 <script>
-const summaryData = {{ summary_json }};
+const summaryData = {{ summary_json | safe }};
 
-// رسم دائري
-new Chart(document.getElementById('donutChart'), {
-  type: 'doughnut',
-  data: {
-    labels: ['محوّل','مستهلك','تالف','ضائع'],
-    datasets: [{
-      data: [
-        summaryData.TRANSFERRED?.cost || 0,
-        summaryData.CONSUMED?.cost    || 0,
-        summaryData.DAMAGED?.cost     || 0,
-        summaryData.LOSS?.cost        || 0,
-      ],
-      backgroundColor: ['#4361ee','#ff9f1c','#ef233c','#8338ec'],
-      borderWidth: 2,
-    }]
-  },
-  options: {
-    cutout: '60%',
-    plugins: {
-      legend: { display: false },
-      tooltip: {
-        callbacks: {
-          label: ctx => ` ${ctx.label}: ${ctx.raw.toLocaleString('ar-EG', {minimumFractionDigits:2})}`
+// رسم دائري (لأصحاب صلاحية الأسعار فقط)
+const donutCanvas = document.getElementById('donutChart');
+if (donutCanvas) {
+  new Chart(donutCanvas, {
+    type: 'doughnut',
+    data: {
+      labels: ['محوّل','مستهلك','تالف','ضائع'],
+      datasets: [{
+        data: [
+          summaryData.TRANSFERRED?.cost || 0,
+          summaryData.CONSUMED?.cost    || 0,
+          summaryData.DAMAGED?.cost     || 0,
+          summaryData.LOSS?.cost        || 0,
+        ],
+        backgroundColor: ['#4361ee','#ff9f1c','#ef233c','#8338ec'],
+        borderWidth: 2,
+      }]
+    },
+    options: {
+      cutout: '60%',
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          callbacks: {
+            label: ctx => ` ${ctx.label}: ${ctx.raw.toLocaleString('ar-EG', {minimumFractionDigits:2})}`
+          }
         }
       }
     }
-  }
-});
+  });
+}
 
 // تحديث سعر الوحدة تلقائياً عند اختيار الصنف
 function updateUnitCost(sel, targetId) {
+  const el = document.getElementById(targetId);
+  if (!el) return;
   const opt = sel.options[sel.selectedIndex];
-  document.getElementById(targetId).value = opt.dataset.cost || 0;
+  el.value = opt.dataset.cost || 0;
 }
 
 // إعداد مودال الحركة

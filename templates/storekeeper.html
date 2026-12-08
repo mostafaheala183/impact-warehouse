@@ -64,7 +64,9 @@
             <th>التصنيف</th>
             <th><i class="bi bi-geo-alt-fill text-danger me-1"></i>مكان الرف / التخزين</th>
             <th>الوحدة</th>
+            {% if can_view_prices %}
             <th class="text-center">سعر الوحدة</th>
+            {% endif %}
             <th class="text-center">رصيد النظام (الحالي)</th>
             <th class="text-center">حالة المخزون</th>
             <th class="text-center" style="width: 250px;">إجراءات الجرد والتعديل</th>
@@ -84,7 +86,9 @@
               {% endif %}
             </td>
             <td>{{ s.unit }}</td>
+            {% if can_view_prices %}
             <td class="text-center">{{ "{:,.2f}".format(s.unit_cost) }} ج.م</td>
+            {% endif %}
             <td class="text-center fs-6 fw-bold {% if s.qty <= 0 %}text-danger{% elif s.is_low_stock %}text-warning{% else %}text-primary{% endif %}">
               {{ "{:,.2f}".format(s.qty) }}
             </td>
@@ -107,15 +111,19 @@
               <!-- زر تعديل الصنف وموقع الرف -->
               <button class="btn btn-sm btn-outline-primary py-1" data-bs-toggle="modal" data-bs-target="#editItemModal"
                       title="تعديل بيانات الصنف ومكانه"
-                      onclick="openEditItemModal('{{ s.id }}', '{{ s.code }}', '{{ s.name }}', '{{ s.unit }}', '{{ s.unit_cost }}', '{{ s.category }}', '{{ s.min_alert_qty }}', '{{ s.shelf_location }}', '{{ s.cement_area }}')">
+                      onclick="openEditItemModal('{{ s.id }}', '{{ s.code }}', '{{ s.name }}', '{{ s.unit }}', '{{ s.unit_cost if can_edit_prices else '' }}', '{{ s.category }}', '{{ s.min_alert_qty }}', '{{ s.shelf_location }}', '{{ s.cement_area }}')">
                 <i class="bi bi-pencil-square"></i> تعديل
               </button>
-              <!-- زر حذف الصنف نهائياً -->
-              <a href="{{ url_for('items_delete', iid=s.id) }}" class="btn btn-sm btn-outline-danger py-1"
-                 title="حذف الصنف نهائياً من المستودع"
-                 onclick="return confirm('⚠️ هل أنت متأكد من حذف الصنف ({{ s.name }}) نهائياً؟')">
-                <i class="bi bi-trash"></i>
-              </a>
+              {% if current_user.role == 'admin' %}
+              <!-- زر حذف الصنف نهائياً (POST) -->
+              <form method="POST" action="{{ url_for('items_delete', iid=s.id) }}" class="d-inline"
+                    onsubmit="return confirm('⚠️ هل أنت متأكد من حذف الصنف ({{ s.name }}) نهائياً؟')">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
+                <button type="submit" class="btn btn-sm btn-outline-danger py-1" title="حذف الصنف نهائياً من المستودع">
+                  <i class="bi bi-trash"></i>
+                </button>
+              </form>
+              {% endif %}
             </td>
           </tr>
           {% else %}
@@ -135,6 +143,7 @@
 <div class="modal fade" id="adjustModal" tabindex="-1">
   <div class="modal-dialog">
     <form method="POST" action="{{ url_for('storekeeper_adjust') }}" class="modal-content">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
       <input type="hidden" name="warehouse_id" value="{{ selected_wh.id }}"/>
       <input type="hidden" name="item_id" id="adjItemId"/>
       <div class="modal-header bg-warning text-dark">
@@ -174,6 +183,7 @@
 <div class="modal fade" id="editItemModal" tabindex="-1">
   <div class="modal-dialog">
     <form method="POST" action="{{ url_for('storekeeper_edit_item') }}" class="modal-content">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
       <input type="hidden" name="item_id" id="editItemId"/>
       <div class="modal-header">
         <h5 class="modal-title"><i class="bi bi-pencil-square me-2"></i>تعديل بيانات القطعة / الصنف</h5>
@@ -196,10 +206,12 @@
           <label class="form-label fw-bold">الوحدة</label>
           <input type="text" name="unit" id="editUnit" class="form-control" required/>
         </div>
+        {% if can_edit_prices %}
         <div class="col-4">
           <label class="form-label fw-bold">سعر الوحدة</label>
           <input type="number" step="any" min="0" name="unit_cost" id="editUnitCost" class="form-control" required/>
         </div>
+        {% endif %}
         <div class="col-4">
           <label class="form-label fw-bold">حد التنبيه</label>
           <input type="number" step="any" min="0" name="min_alert_qty" id="editMinAlert" class="form-control" required/>
@@ -225,6 +237,7 @@
 <div class="modal fade" id="addItemModal" tabindex="-1">
   <div class="modal-dialog">
     <form method="POST" action="{{ url_for('add_item') }}" class="modal-content">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
       <div class="modal-header">
         <h5 class="modal-title"><i class="bi bi-plus-circle me-2"></i>إضافة صنف جديد للمستودعات</h5>
         <button class="btn-close" data-bs-dismiss="modal"></button>
@@ -246,10 +259,12 @@
           <label class="form-label fw-bold">وحدة القياس *</label>
           <input type="text" name="unit" class="form-control" placeholder="قطعة / كجم..." required/>
         </div>
+        {% if can_edit_prices %}
         <div class="col-4">
           <label class="form-label fw-bold">سعر الوحدة</label>
           <input type="number" name="unit_cost" class="form-control" value="0" min="0" step="any"/>
         </div>
+        {% endif %}
         <div class="col-4">
           <label class="form-label fw-bold">حد أدنى للتنبيه</label>
           <input type="number" name="min_alert_qty" class="form-control" value="10" min="0" step="any"/>
@@ -266,6 +281,7 @@
 <div class="modal fade" id="receiveModal" tabindex="-1">
   <div class="modal-dialog">
     <form method="POST" action="{{ url_for('receive_stock') }}" class="modal-content">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
       <div class="modal-header">
         <h5 class="modal-title"><i class="bi bi-box-arrow-in-down me-2"></i>استلام بضاعة في المستودع الرئيسي</h5>
         <button class="btn-close" data-bs-dismiss="modal"></button>
@@ -311,7 +327,8 @@ function openEditItemModal(id, code, name, unit, cost, category, minAlert, shelf
   document.getElementById('editCode').value = code;
   document.getElementById('editName').value = name;
   document.getElementById('editUnit').value = unit;
-  document.getElementById('editUnitCost').value = cost;
+  const costEl = document.getElementById('editUnitCost');
+  if (costEl) costEl.value = cost;
   document.getElementById('editCategory').value = category;
   document.getElementById('editMinAlert').value = minAlert;
   document.getElementById('editShelfLoc').value = shelfLoc || '';

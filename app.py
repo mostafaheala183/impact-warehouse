@@ -1,19 +1,91 @@
 """
 IMPACT Warehouse System - Flask Application
-Production-Ready Cloud Version with Roles, Storekeeper Audit, Manager Executive Panel & Admin
+Production-Ready Cloud Version with Roles, Storekeeper Audit, Manager Executive Panel, Accounts & Admin
 """
 
 import os
-from flask import Flask, render_template, request, redirect, url_for, flash, jsonify, send_file, session
-import database as db
+import hmac
 import json
+import secrets
 from datetime import datetime
 from functools import wraps
+from flask import (
+    Flask, render_template, request, redirect, url_for,
+    flash, jsonify, send_file, session, abort
+)
+import database as db
+
+
+def _load_dotenv():
+    env_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env")
+    if os.path.exists(env_path):
+        with open(env_path, encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if line and not line.startswith("#") and "=" in line:
+                    k, v = line.split("=", 1)
+                    os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
+
+
+_load_dotenv()
 
 app = Flask(__name__)
-app.secret_key = os.environ.get("SECRET_KEY", "IMPACT_WH_PRODUCTION_SECRET_KEY_98721")
+app.secret_key = os.environ.get("SECRET_KEY") or secrets.token_hex(32)
 
 db.init_db()
+
+PRICE_VIEW_ROLES = ("admin", "manager", "accounts")
+PRICE_EDIT_ROLES = ("admin", "accounts")
+PRICE_KEYS = frozenset({"unit_cost", "cost", "total_value", "total_cost"})
+
+
+def can_view_prices(role=None):
+    r = role if role is not None else session.get("role")
+    return r in PRICE_VIEW_ROLES
+
+
+def can_edit_prices(role=None):
+    r = role if role is not None else session.get("role")
+    return r in PRICE_EDIT_ROLES
+
+
+def strip_prices(data):
+    """إزالة أي حقول أسعار أو قيم مالية قبل إرسالها للقالب عند عدم امتلاك صلاحية الأسعار"""
+    if isinstance(data, list):
+        return [strip_prices(x) for x in data]
+    if hasattr(data, "keys"):
+        return {k: strip_prices(data[k]) for k in data.keys() if k not in PRICE_KEYS}
+    return data
+
+
+def generate_csrf_token():
+    if "_csrf_token" not in session:
+        session["_csrf_token"] = secrets.token_hex(32)
+    return session["_csrf_token"]
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# BEFORE REQUEST: CSRF PROTECTION & FORCED PASSWORD CHANGE
+# ═══════════════════════════════════════════════════════════════════════════════
+
+@app.before_request
+def security_guards():
+    # 1. التحقق من CSRF في كل عمليات التعديل/الإضافة/الحذف
+    if request.method in ("POST", "PUT", "DELETE", "PATCH"):
+        if not app.config.get("WTF_CSRF_ENABLED", True):
+            pass
+        else:
+            token = session.get("_csrf_token")
+            form_token = request.form.get("csrf_token") or request.headers.get("X-CSRFToken")
+            if not token or not form_token or not hmac.compare_digest(str(token), str(form_token)):
+                abort(400, description="رمز الحماية (CSRF Token) مفقود أو غير صالح. يرجى تحديث الصفحة والمحاولة مرة أخرى.")
+
+    # 2. إجبار تغيير كلمة المرور الافتراضية عند أول دخول
+    if "user_id" in session and session.get("must_change_password"):
+        allowed = {"change_password", "logout", "login", "static"}
+        if request.endpoint not in allowed:
+            flash("يجب تغيير كلمة المرور الافتراضية أولاً قبل استخدام النظام.", "warning")
+            return redirect(url_for("change_password"))
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -23,18 +95,33 @@ db.init_db()
 @app.context_processor
 def inject_global_data():
     current_user = None
+    view_prices = False
+    edit_prices = False
+    sidebar_wh = []
+    alerts = []
+
     if "user_id" in session:
         current_user = {
             "id": session.get("user_id"),
             "username": session.get("username"),
             "full_name": session.get("full_name"),
-            "role": session.get("role")
+            "role": session.get("role"),
+            "must_change_password": bool(session.get("must_change_password")),
         }
+        view_prices = can_view_prices()
+        edit_prices = can_edit_prices()
+        sidebar_wh = db.get_warehouses("SITE")
+        raw_alerts = db.get_low_stock_alerts()
+        alerts = raw_alerts if view_prices else strip_prices(raw_alerts)
+
     return {
-        "sidebar_warehouses": db.get_warehouses("SITE"),
+        "sidebar_warehouses": sidebar_wh,
         "now": datetime.now().strftime("%Y-%m-%d %H:%M"),
         "current_user": current_user,
-        "low_stock_alerts": db.get_low_stock_alerts()
+        "low_stock_alerts": alerts,
+        "can_view_prices": view_prices,
+        "can_edit_prices": edit_prices,
+        "csrf_token": generate_csrf_token,
     }
 
 
@@ -54,7 +141,7 @@ def login_required(roles=None):
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
-# AUTHENTICATION
+# AUTHENTICATION (الوحيد المفتوح بدون تسجيل دخول هو /login)
 # ═══════════════════════════════════════════════════════════════════════════════
 
 @app.route("/login", methods=["GET", "POST"])
@@ -64,16 +151,23 @@ def login():
         password = request.form.get("password", "")
         user = db.authenticate_user(username, password)
         if user:
+            # تجديد الجلسة ومنع session fixation مع الحفاظ على CSRF token جديد
+            session.clear()
+            session["_csrf_token"] = secrets.token_hex(32)
             session["user_id"] = user["id"]
             session["username"] = user["username"]
             session["full_name"] = user["full_name"]
             session["role"] = user["role"]
+            session["must_change_password"] = bool(user.get("must_change_password", 0))
+
+            if session["must_change_password"]:
+                flash("مرحباً بك! يرجى تغيير كلمة المرور الافتراضية للمتابعة.", "warning")
+                return redirect(url_for("change_password"))
+
             flash(f"مرحباً بك يا {user['full_name']}! تم تسجيل الدخول بنجاح.", "success")
-            
-            # توجيه ذكي حسب الصلاحية
             if user["role"] == "admin":
                 return redirect(url_for("admin_dashboard"))
-            elif user["role"] == "manager":
+            elif user["role"] in ("manager", "accounts"):
                 return redirect(url_for("manager_dashboard"))
             elif user["role"] == "storekeeper":
                 return redirect(url_for("storekeeper_dashboard"))
@@ -83,7 +177,46 @@ def login():
     return render_template("login.html")
 
 
+@app.route("/change-password", methods=["GET", "POST"])
+@login_required()
+def change_password():
+    if request.method == "POST":
+        current_pw = request.form.get("current_password", "")
+        new_pw = request.form.get("new_password", "")
+        confirm_pw = request.form.get("confirm_password", "")
+
+        user = db.authenticate_user(session["username"], current_pw)
+        if not user:
+            flash("كلمة المرور الحالية غير صحيحة.", "danger")
+            return render_template("change_password.html")
+        if len(new_pw) < 6:
+            flash("كلمة المرور الجديدة يجب أن لا تقل عن 6 أحرف.", "danger")
+            return render_template("change_password.html")
+        if new_pw != confirm_pw:
+            flash("تأكيد كلمة المرور غير مطابق.", "danger")
+            return render_template("change_password.html")
+        if new_pw == current_pw:
+            flash("كلمة المرور الجديدة يجب أن تختلف عن كلمة المرور الحالية.", "danger")
+            return render_template("change_password.html")
+
+        db.update_user_password(session["user_id"], new_pw, must_change_password=0)
+        session["must_change_password"] = False
+        flash("✅ تم تغيير كلمة المرور بنجاح. يمكنك الآن استخدام النظام.", "success")
+
+        role = session.get("role")
+        if role == "admin":
+            return redirect(url_for("admin_dashboard"))
+        elif role in ("manager", "accounts"):
+            return redirect(url_for("manager_dashboard"))
+        elif role == "storekeeper":
+            return redirect(url_for("storekeeper_dashboard"))
+        return redirect(url_for("index"))
+
+    return render_template("change_password.html")
+
+
 @app.route("/logout")
+@login_required()
 def logout():
     session.clear()
     flash("تم تسجيل الخروج بنجاح.", "info")
@@ -123,8 +256,8 @@ def admin_add_user():
         flash("جميع حقول المستخدم مطلوبة.", "danger")
         return redirect(url_for("admin_dashboard"))
     try:
-        db.add_user(username, password, full_name, role)
-        flash(f"✅ تم إنشاء المستخدم '{full_name}' بنجاح.", "success")
+        db.add_user(username, password, full_name, role, must_change_password=1)
+        flash(f"✅ تم إنشاء المستخدم '{full_name}' بنجاح (سيُطلب منه تغيير كلمة السر أول دخول).", "success")
     except Exception as e:
         flash(f"خطأ أثناء إنشاء المستخدم: {e}", "danger")
     return redirect(url_for("admin_dashboard"))
@@ -138,12 +271,12 @@ def admin_update_password():
     if len(new_pass) < 6:
         flash("كلمة المرور يجب أن لا تقل عن 6 أحرف.", "danger")
     else:
-        db.update_user_password(uid, new_pass)
+        db.update_user_password(uid, new_pass, must_change_password=1)
         flash("✅ تم تحديث كلمة المرور بنجاح.", "success")
     return redirect(url_for("admin_dashboard"))
 
 
-@app.route("/admin/user/delete/<int:uid>")
+@app.route("/admin/user/delete/<int:uid>", methods=["POST"])
 @login_required(roles=["admin"])
 def admin_delete_user(uid):
     db.delete_user(uid)
@@ -152,11 +285,11 @@ def admin_delete_user(uid):
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
-# 2. شاشة المدير (لوحة القيادة التنفيذية والتقارير)
+# 2. شاشة المدير والحسابات (لوحة القيادة التنفيذية والتقارير)
 # ═══════════════════════════════════════════════════════════════════════════════
 
 @app.route("/manager")
-@login_required(roles=["admin", "manager"])
+@login_required(roles=["admin", "manager", "accounts"])
 def manager_dashboard():
     analytics = db.get_manager_analytics()
     all_report = db.get_all_factories_report()
@@ -173,7 +306,7 @@ def manager_dashboard():
 
 
 @app.route("/manager/print-report")
-@login_required(roles=["admin", "manager"])
+@login_required(roles=["admin", "manager", "accounts"])
 def print_executive_report():
     analytics = db.get_manager_analytics()
     all_report = db.get_all_factories_report()
@@ -196,12 +329,17 @@ def storekeeper_dashboard():
     wid = request.args.get("wid", "1")
     wid = int(wid) if wid.isdigit() else 1
     selected_wh = db.get_warehouse(wid) or db.get_warehouse(1)
-    
-    stock = db.get_stock(selected_wh["id"])
+
+    stock = [dict(r) for r in db.get_stock(selected_wh["id"])]
     warehouses = db.get_warehouses()
-    items = db.get_items()
+    items = [dict(r) for r in db.get_items()]
     alerts = db.get_low_stock_alerts()
-    
+
+    if not can_view_prices():
+        stock = strip_prices(stock)
+        items = strip_prices(items)
+        alerts = strip_prices(alerts)
+
     return render_template(
         "storekeeper.html",
         selected_wh=selected_wh,
@@ -230,6 +368,7 @@ def storekeeper_adjust():
 
 
 @app.route("/api/generate-code")
+@login_required()
 def api_generate_code():
     cat = request.args.get("cat", "TLS")
     area = request.args.get("area", "GEN")
@@ -245,11 +384,25 @@ def storekeeper_edit_item():
     code = request.form.get("code", "").strip()
     name = request.form.get("name", "").strip()
     unit = request.form.get("unit", "").strip()
-    unit_cost = float(request.form.get("unit_cost", 0))
     category = request.form.get("category", "General").strip()
     min_alert = float(request.form.get("min_alert_qty", 10))
     shelf_loc = request.form.get("shelf_location", "").strip()
     cement_area = request.form.get("cement_area", "عام لكل الخطوط").strip()
+
+    existing = db.get_item(iid)
+    if not existing:
+        flash("الصنف غير موجود.", "danger")
+        return redirect(url_for("storekeeper_dashboard"))
+
+    unit_cost = None
+    if can_edit_prices():
+        if "unit_cost" in request.form and request.form.get("unit_cost", "").strip() != "":
+            unit_cost = float(request.form.get("unit_cost"))
+    else:
+        if "unit_cost" in request.form and request.form.get("unit_cost", "").strip() != "":
+            submitted_cost = float(request.form.get("unit_cost"))
+            if abs(submitted_cost - float(existing["unit_cost"])) > 1e-6:
+                abort(403, description="غير مسموح بتعديل سعر الوحدة إلا للأدمن أو الحسابات.")
 
     try:
         db.update_item(iid, code, name, unit, unit_cost, category, min_alert, shelf_loc, cement_area)
@@ -264,11 +417,14 @@ def storekeeper_edit_item():
 # ═══════════════════════════════════════════════════════════════════════════════
 
 @app.route("/voucher/<int:mid>")
+@login_required()
 def print_voucher(mid):
     mov = db.get_movement_details(mid)
     if not mov:
         flash("رقم الحركة غير موجود.", "danger")
         return redirect(url_for("index"))
+    if not can_view_prices():
+        mov = strip_prices(mov)
     return render_template("voucher.html", mov=mov)
 
 
@@ -277,18 +433,22 @@ def print_voucher(mid):
 # ═══════════════════════════════════════════════════════════════════════════════
 
 @app.route("/")
+@login_required()
 def index():
     warehouses = db.get_warehouses()
-    main_stock = db.get_main_stock_summary()
-    all_report = db.get_all_factories_report()
-    items = db.get_items()
+    main_stock = [dict(r) for r in db.get_main_stock_summary()]
+    items = [dict(r) for r in db.get_items()]
+    site_wh = [w for w in warehouses if not w["is_main"]]
 
     totals = {}
-    for r in all_report:
-        t = r["type"]
-        totals[t] = totals.get(t, 0) + r["total_cost"]
-
-    site_wh = [w for w in warehouses if not w["is_main"]]
+    if can_view_prices():
+        all_report = db.get_all_factories_report()
+        for r in all_report:
+            t = r["type"]
+            totals[t] = totals.get(t, 0) + r["total_cost"]
+    else:
+        main_stock = strip_prices(main_stock)
+        items = strip_prices(items)
 
     return render_template(
         "index.html",
@@ -302,6 +462,7 @@ def index():
 
 
 @app.route("/new-site", methods=["POST"])
+@login_required(roles=["admin", "manager", "storekeeper"])
 def new_site():
     factory = request.form.get("factory", "").strip()
     odate   = request.form.get("overhaul_date", "").strip()
@@ -320,22 +481,34 @@ def new_site():
 
 
 @app.route("/items")
+@login_required()
 def items_page():
-    items = db.get_items()
-    main_stock = db.get_main_stock_summary()
+    items = [dict(r) for r in db.get_items()]
+    main_stock = [dict(r) for r in db.get_main_stock_summary()]
+    if not can_view_prices():
+        items = strip_prices(items)
+        main_stock = strip_prices(main_stock)
     return render_template("items.html", items=items, main_stock=main_stock)
 
 
 @app.route("/items/add", methods=["POST"])
+@login_required(roles=["admin", "accounts", "storekeeper"])
 def add_item():
-    code      = request.form.get("code", "").strip()
-    name      = request.form.get("name", "").strip()
-    unit      = request.form.get("unit", "").strip()
-    unit_cost = float(request.form.get("unit_cost", 0))
-    category  = request.form.get("category", "General").strip()
-    min_alert = float(request.form.get("min_alert_qty", 10))
-    shelf_loc = request.form.get("shelf_location", "").strip()
+    code        = request.form.get("code", "").strip()
+    name        = request.form.get("name", "").strip()
+    unit        = request.form.get("unit", "").strip()
+    category    = request.form.get("category", "General").strip()
+    min_alert   = float(request.form.get("min_alert_qty", 10))
+    shelf_loc   = request.form.get("shelf_location", "").strip()
     cement_area = request.form.get("cement_area", "عام لكل الخطوط").strip()
+
+    if can_edit_prices():
+        unit_cost = float(request.form.get("unit_cost", 0) or 0)
+    else:
+        raw_cost = request.form.get("unit_cost", "").strip()
+        if raw_cost and float(raw_cost) != 0:
+            abort(403, description="غير مسموح بتحديد سعر الوحدة إلا للأدمن أو الحسابات.")
+        unit_cost = 0.0
 
     if not code or not name or not unit:
         flash("الكود، الاسم، والوحدة حقول إجبارية.", "danger")
@@ -351,6 +524,7 @@ def add_item():
 
 
 @app.route("/items/receive", methods=["POST"])
+@login_required(roles=["admin", "storekeeper"])
 def receive_stock():
     item_id = int(request.form.get("item_id"))
     qty     = float(request.form.get("qty", 0))
@@ -364,16 +538,31 @@ def receive_stock():
 
 
 @app.route("/items/edit", methods=["POST"])
+@login_required(roles=["admin", "accounts", "storekeeper"])
 def items_edit():
     iid = int(request.form.get("item_id"))
     code = request.form.get("code", "").strip()
     name = request.form.get("name", "").strip()
     unit = request.form.get("unit", "").strip()
-    unit_cost = float(request.form.get("unit_cost", 0))
     category = request.form.get("category", "General").strip()
     min_alert = float(request.form.get("min_alert_qty", 10))
     shelf_loc = request.form.get("shelf_location", "").strip()
     cement_area = request.form.get("cement_area", "عام لكل الخطوط").strip()
+
+    existing = db.get_item(iid)
+    if not existing:
+        flash("الصنف غير موجود.", "danger")
+        return redirect(url_for("items_page"))
+
+    unit_cost = None
+    if can_edit_prices():
+        if "unit_cost" in request.form and request.form.get("unit_cost", "").strip() != "":
+            unit_cost = float(request.form.get("unit_cost"))
+    else:
+        if "unit_cost" in request.form and request.form.get("unit_cost", "").strip() != "":
+            submitted_cost = float(request.form.get("unit_cost"))
+            if abs(submitted_cost - float(existing["unit_cost"])) > 1e-6:
+                abort(403, description="غير مسموح بتعديل سعر الوحدة إلا للأدمن أو الحسابات.")
 
     try:
         db.update_item(iid, code, name, unit, unit_cost, category, min_alert, shelf_loc, cement_area)
@@ -383,7 +572,8 @@ def items_edit():
     return redirect(url_for("items_page"))
 
 
-@app.route("/items/delete/<int:iid>")
+@app.route("/items/delete/<int:iid>", methods=["POST"])
+@login_required(roles=["admin"])
 def items_delete(iid):
     try:
         db.delete_item(iid)
@@ -394,6 +584,7 @@ def items_delete(iid):
 
 
 @app.route("/items/set-qty", methods=["POST"])
+@login_required(roles=["admin", "storekeeper"])
 def items_set_qty():
     item_id = int(request.form.get("item_id"))
     new_qty = float(request.form.get("new_qty", 0))
@@ -406,7 +597,8 @@ def items_set_qty():
     return redirect(url_for("items_page"))
 
 
-@app.route("/warehouse/delete/<int:wid>")
+@app.route("/warehouse/delete/<int:wid>", methods=["POST"])
+@login_required(roles=["admin"])
 def warehouse_delete(wid):
     if wid == 1:
         flash("❌ لا يمكن حذف المستودع الرئيسي (IMPACT HQ).", "danger")
@@ -420,6 +612,7 @@ def warehouse_delete(wid):
 
 
 @app.route("/warehouse/edit", methods=["POST"])
+@login_required(roles=["admin", "manager"])
 def warehouse_edit():
     wid = int(request.form.get("warehouse_id"))
     factory = request.form.get("factory", "").strip()
@@ -433,6 +626,7 @@ def warehouse_edit():
 
 
 @app.route("/factory/<int:wid>")
+@login_required()
 def factory_dashboard(wid):
     warehouse = db.get_warehouse(wid)
     if not warehouse:
@@ -440,8 +634,12 @@ def factory_dashboard(wid):
         return redirect(url_for("index"))
 
     dash   = db.get_factory_dashboard(wid)
-    items  = db.get_items()
+    items  = [dict(r) for r in db.get_items()]
     all_wh = db.get_warehouses()
+
+    if not can_view_prices():
+        dash = strip_prices(dash)
+        items = strip_prices(items)
 
     return render_template(
         "factory_dashboard.html",
@@ -455,13 +653,23 @@ def factory_dashboard(wid):
 
 
 @app.route("/transfer", methods=["POST"])
+@login_required(roles=["admin", "storekeeper"])
 def transfer():
-    site_wid  = int(request.form.get("site_wid"))
-    item_id   = int(request.form.get("item_id"))
-    qty       = float(request.form.get("qty", 0))
-    unit_cost = float(request.form.get("unit_cost", 0))
-    note      = request.form.get("note", "")
-    ref_no    = request.form.get("ref_no", "")
+    site_wid = int(request.form.get("site_wid"))
+    item_id  = int(request.form.get("item_id"))
+    qty      = float(request.form.get("qty", 0))
+    note     = request.form.get("note", "")
+    ref_no   = request.form.get("ref_no", "")
+
+    item = db.get_item(item_id)
+    if not item:
+        flash("الصنف غير موجود.", "danger")
+        return redirect(url_for("factory_dashboard", wid=site_wid))
+
+    if can_edit_prices() and request.form.get("unit_cost", "").strip() != "":
+        unit_cost = float(request.form.get("unit_cost"))
+    else:
+        unit_cost = float(item["unit_cost"])
 
     if qty <= 0:
         flash("الكمية يجب أن تكون أكبر من صفر.", "danger")
@@ -477,14 +685,24 @@ def transfer():
 
 
 @app.route("/movement", methods=["POST"])
+@login_required(roles=["admin", "storekeeper"])
 def movement():
     warehouse_id = int(request.form.get("warehouse_id"))
     item_id      = int(request.form.get("item_id"))
     mtype        = request.form.get("type", "").upper()
     qty          = float(request.form.get("qty", 0))
-    unit_cost    = float(request.form.get("unit_cost", 0))
     note         = request.form.get("note", "")
     ref_no       = request.form.get("ref_no", "")
+
+    item = db.get_item(item_id)
+    if not item:
+        flash("الصنف غير موجود.", "danger")
+        return redirect(url_for("factory_dashboard", wid=warehouse_id))
+
+    if can_edit_prices() and request.form.get("unit_cost", "").strip() != "":
+        unit_cost = float(request.form.get("unit_cost"))
+    else:
+        unit_cost = float(item["unit_cost"])
 
     if qty <= 0:
         flash("الكمية يجب أن تكون أكبر من صفر.", "danger")
@@ -500,6 +718,7 @@ def movement():
 
 
 @app.route("/reports")
+@login_required(roles=["admin", "manager", "accounts"])
 def reports():
     all_report = db.get_all_factories_report()
     warehouses = db.get_warehouses()
@@ -526,6 +745,7 @@ def reports():
 
 
 @app.route("/reports/log")
+@login_required()
 def movement_log():
     wid       = request.args.get("wid")
     mtype     = request.args.get("type")
@@ -539,6 +759,8 @@ def movement_log():
         date_from=date_from if date_from else None,
         date_to=date_to if date_to else None,
     )
+    if not can_view_prices():
+        logs = strip_prices(logs)
 
     return render_template(
         "movement_log.html",
@@ -553,6 +775,7 @@ def movement_log():
 # ═══════════════════════════════════════════════════════════════════════════════
 
 @app.route("/health")
+@login_required()
 def health():
     return jsonify({
         "status": "healthy",
@@ -562,6 +785,7 @@ def health():
 
 
 @app.route("/backup/download")
+@login_required(roles=["admin"])
 def download_backup():
     if os.path.exists(db.DB):
         timestamp = datetime.now().strftime("%Y-%m-%d_%H-%M")

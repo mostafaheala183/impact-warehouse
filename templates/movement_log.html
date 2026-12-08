@@ -78,8 +78,10 @@
             <th>اسم الصنف</th>
             <th>الوحدة</th>
             <th class="text-center">الكمية</th>
+            {% if can_view_prices %}
             <th class="text-center">سعر الوحدة</th>
             <th class="text-center">التكلفة الإجمالية</th>
+            {% endif %}
             <th>رقم المرجع</th>
             <th>الملاحظة</th>
             <th class="text-center">إذن الحركة</th>
@@ -113,8 +115,10 @@
               <td>{{ log.item_name }}</td>
               <td>{{ log.unit }}</td>
               <td class="text-center fw-semibold">{{ "{:,.2f}".format(log.qty) }}</td>
+              {% if can_view_prices %}
               <td class="text-center">{{ "{:,.2f}".format(log.unit_cost) }}</td>
               <td class="text-center fw-bold text-primary">{{ "{:,.2f}".format(log.cost) }}</td>
+              {% endif %}
               <td class="small"><code>{{ log.ref_no or '—' }}</code></td>
               <td class="small text-muted">{{ log.note or '—' }}</td>
               <td class="text-center">
@@ -133,7 +137,7 @@
           </tr>
           {% endif %}
         </tbody>
-        {% if logs %}
+        {% if logs and can_view_prices %}
         <tfoot>
           <tr class="table-warning fw-bold">
             <td colspan="10" class="text-center">إجمالي التكلفة (النتائج الحالية)</td>
