@@ -81,6 +81,7 @@
             <th>المصنع</th>
             <th class="text-center">عدد العمرات</th>
             <th class="text-center text-secondary">رصيد افتتاحي</th>
+            <th class="text-center text-success">مشتريات مستلمة</th>
             <th class="text-center">قيمة المحوّل</th>
             <th class="text-center">التالف</th>
             <th class="text-center">المفقود</th>
@@ -95,6 +96,7 @@
             <td class="fw-bold">{{ f.factory }}</td>
             <td class="text-center">{{ f.overhauls_count }}</td>
             <td class="text-center text-secondary">{{ "{:,.2f}".format(f.opening_cost) }}</td>
+            <td class="text-center text-success">{{ "{:,.2f}".format(f.received_cost) }}</td>
             <td class="text-center text-primary">{{ "{:,.2f}".format(f.transferred_cost) }}</td>
             <td class="text-center text-danger">{{ "{:,.2f}".format(f.damaged_cost) }}</td>
             <td class="text-center" style="color:#8338ec;">{{ "{:,.2f}".format(f.loss_cost) }}</td>
@@ -127,6 +129,7 @@
             <th>تاريخ العمرة</th>
             <th>الحالة</th>
             <th class="text-center text-secondary">رصيد افتتاحي</th>
+            <th class="text-center text-success">مشتريات مستلمة</th>
             <th class="text-center">التالف</th>
             <th class="text-center">المفقود</th>
             <th class="text-center">غير المرتجع</th>
@@ -147,6 +150,7 @@
               {% else %}<span class="badge bg-success">مفتوح</span>{% endif %}
             </td>
             <td class="text-center text-secondary">{{ "{:,.2f}".format(ov.opening_cost) }}</td>
+            <td class="text-center text-success">{{ "{:,.2f}".format(ov.received_cost) }}</td>
             <td class="text-center text-danger">{{ "{:,.2f}".format(ov.damaged_cost) }}</td>
             <td class="text-center" style="color:#8338ec;">{{ "{:,.2f}".format(ov.loss_cost) }}</td>
             <td class="text-center text-warning fw-semibold">{{ "{:,.2f}".format(ov.unreturned_cost) }}</td>

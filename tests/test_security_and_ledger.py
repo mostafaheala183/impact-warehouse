@@ -1053,6 +1053,42 @@ class ImpactWMSTestCase(unittest.TestCase):
         finally:
             shutil.rmtree(tmp_dir, ignore_errors=True)
 
+    # ── دفعة تصليح قبل المرحلة 5 (1): فواتير الشراء المستلمة في تقرير الإقفال والفقد ──
+    def test_fix_item1_closing_report_includes_purchase_receipts(self):
+        self.db.add_item("PRX-001", "صاروخ شراء مباشر", "قطعة", 600.0, "TLS", 2, "A-1", "عام")
+        sup_id = self.db.add_supplier("SUP-X1", "مورد مباشر")
+        wid = self.db.create_site_warehouse("مصنع مشتريات مباشرة", "2026-12-01")
+
+        # جرد افتتاحي 10 + فاتورة شراء 5 اتستلمت على نفس المخزن => الرصيد = 15 والمطابقة = 0
+        self.assertTrue(self.db.record_opening_inventory(wid, [{"item_id": 1, "qty": 10}], user_id=1, reason="افتتاحي")["ok"])
+        pid = self.db.create_purchase_invoice("INV-X1", sup_id, wid, "2026-12-05", [{"item_id": 1, "qty": 5, "unit_cost": 600.0}], created_by=1)
+        self.assertTrue(self.db.receive_purchase_invoice(pid, user_id=1)["ok"])
+
+        rep = self.db.get_overhaul_closing_report(wid)
+        row = rep["items"][0]
+        self.assertEqual(row["opening_qty"], 10.0)
+        self.assertEqual(row["received_qty"], 5.0)
+        visible_sum = (
+            row["opening_qty"]
+            + row["received_qty"]
+            + row["transferred_qty"]
+            + row["adjustment_qty"]
+            - row["returned_qty"]
+            - row["consumed_qty"]
+            - row["damaged_qty"]
+            - row["loss_qty"]
+        )
+        self.assertEqual(visible_sum, 15.0)
+        self.assertEqual(row["ledger_balance_qty"], 15.0)
+        self.assertEqual(row["current_stock_qty"], 15.0)
+        self.assertTrue(rep["reconciliation"]["is_matched"])
+        self.assertEqual(rep["reconciliation"]["diff_qty"], 0.0)
+
+        self._login_as("manager", username="manager", user_id=2)
+        self.assertIn("مشتريات مستلمة", self.client.get(f"/factory/{wid}/closing-report").data.decode("utf-8"))
+        loss_rep = self.db.get_loss_summary_report(factory="مصنع مشتريات مباشرة")
+        self.assertEqual(loss_rep["grand_totals"]["received_cost"], 3000.0)
+
 
 if __name__ == "__main__":
     unittest.main()

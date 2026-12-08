@@ -96,6 +96,7 @@
             <th>اسم العِدة / الصنف</th>
             <th>الوحدة</th>
             <th class="text-center text-secondary">رصيد افتتاحي</th>
+            <th class="text-center text-success">مشتريات مستلمة</th>
             <th class="text-center">خرج من الرئيسي</th>
             <th class="text-center text-success">رجع سليم</th>
             <th class="text-center">مستهلك</th>
@@ -117,6 +118,7 @@
             <td class="fw-bold">{{ r.name }}</td>
             <td>{{ r.unit }}</td>
             <td class="text-center text-secondary fw-semibold">{{ "{:,.2f}".format(r.opening_qty) }}</td>
+            <td class="text-center text-success fw-semibold">{{ "{:,.2f}".format(r.received_qty) }}</td>
             <td class="text-center fw-semibold text-primary">{{ "{:,.2f}".format(r.transferred_qty) }}</td>
             <td class="text-center text-success">{{ "{:,.2f}".format(r.returned_qty) }}</td>
             <td class="text-center">{{ "{:,.2f}".format(r.consumed_qty) }}</td>
@@ -132,7 +134,7 @@
           </tr>
           {% else %}
           <tr>
-            <td colspan="14" class="text-center text-muted py-5">لا توجد حركات مسجلة لهذه العمرة بعد.</td>
+            <td colspan="15" class="text-center text-muted py-5">لا توجد حركات مسجلة لهذه العمرة بعد.</td>
           </tr>
           {% endfor %}
         </tbody>
@@ -140,13 +142,13 @@
         <tfoot>
           {% if can_view_prices %}
           <tr class="table-danger fw-bold">
-            <td colspan="13" class="text-center">إجمالي قيمة الفاقد للعمرة بالجنيه المصري (بسعر الحركة وقتها)</td>
+            <td colspan="14" class="text-center">إجمالي قيمة الفاقد للعمرة بالجنيه المصري (بسعر الحركة وقتها)</td>
             <td class="text-center fs-6 text-danger">{{ "{:,.2f}".format(t.total_loss_value) }} ج.م</td>
           </tr>
           {% endif %}
           {% set rec = report.reconciliation %}
           <tr class="{% if rec.is_matched %}table-success{% else %}table-warning{% endif %} fw-bold">
-            <td colspan="14" class="text-center py-2">
+            <td colspan="15" class="text-center py-2">
               <i class="bi bi-check2-circle me-1"></i>
               <strong>سطر المطابقة:</strong>
               مجموع الحركات (الرصيد الدفتري) = <code>{{ "{:,.2f}".format(rec.ledger_total_qty) }}</code>

@@ -88,7 +88,7 @@ PRICE_VIEW_ROLES = ("admin", "manager", "accounts")
 PRICE_EDIT_ROLES = ("admin", "accounts")
 PRICE_KEYS = frozenset({
     "unit_cost", "cost", "total_value", "total_cost",
-    "opening_cost", "transferred_cost", "returned_cost", "consumed_cost",
+    "opening_cost", "received_cost", "transferred_cost", "returned_cost", "consumed_cost",
     "damaged_cost", "loss_cost", "unreturned_cost", "total_loss_value",
     "adjustment_cost", "reconciliation_diff_egp", "diff_egp",
     "total_amount", "line_total", "last_unit_cost",
