@@ -753,6 +753,42 @@ class ImpactWMSTestCase(unittest.TestCase):
         con.close()
         self.assertEqual(qty_now, 20.0)
 
+    # ── المرحلة 4 (1): شاشة /opening وصلاحياتها وقفل الجرد المتكرر ──────────
+    def test_phase4_item1_opening_page_and_permissions(self):
+        self.db.add_item("OPU-001", "دريل افتتاحي", "قطعة", 800.0, "TLS", 2, "A-1", "عام")
+        wa = self.db.create_site_warehouse("موقع افتتاحي أ", "2026-12-01")
+        wb = self.db.create_site_warehouse("موقع افتتاحي ب", "2026-12-02")
+
+        self.db.add_user("sk_op", "StrongPass!Op", "أمين أ", "storekeeper", must_change_password=0, assigned_warehouse_id=wa)
+        sk = self.db.authenticate_user("sk_op", "StrongPass!Op")
+        tok = self._login_as("storekeeper", username="sk_op", user_id=sk["id"])
+
+        # صفحة /opening تعرض موقع أ فقط ولا تعرض موقع ب ولا الرئيسي
+        r = self.client.get("/opening")
+        self.assertEqual(r.status_code, 200)
+        html = r.data.decode("utf-8")
+        self.assertIn("موقع افتتاحي أ", html)
+        self.assertNotIn("موقع افتتاحي ب", html)
+        self.assertNotIn("IMPACT HQ", html)
+        self.assertEqual(self.client.get(f"/opening?wid={wb}").status_code, 403)
+
+        # أول جرد عبر الفورم ينجح
+        r_post = self.client.post("/opening-inventory", data={
+            "csrf_token": tok, "warehouse_id": wa, "item_id": 1, "qty": 12,
+            "doc_date": "2026-12-01", "reason": "رصيد افتتاحي أول المدة"
+        })
+        self.assertEqual(r_post.status_code, 302)
+
+        # بعد الجرد الأول، صفحة /opening لـ storekeeper تظهر مقفولة بدون checkbox الموافقة
+        html_locked = self.client.get(f"/opening?wid={wa}").data.decode("utf-8")
+        self.assertIn("مقفول (يحتاج موافقة إدارية)", html_locked)
+        self.assertNotIn("approve_reopen", html_locked)
+
+        # للـ manager (من APPROVAL_ROLES) يظهر خيار الموافقة
+        self._login_as("manager", username="manager", user_id=2)
+        html_mgr = self.client.get(f"/opening?wid={wa}").data.decode("utf-8")
+        self.assertIn("approve_reopen", html_mgr)
+
 
 if __name__ == "__main__":
     unittest.main()

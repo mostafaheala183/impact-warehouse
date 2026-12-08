@@ -193,6 +193,14 @@
         <i class="bi bi-clock-history"></i> سجل الحركات
       </a>
     </li>
+    {% if current_user.role in ('admin', 'manager', 'accounts', 'storekeeper') %}
+    <li class="nav-item">
+      <a href="{{ url_for('opening_page') }}"
+         class="nav-link {% if request.endpoint=='opening_page' %}active{% endif %}">
+        <i class="bi bi-clipboard-plus-fill"></i> الجرد الافتتاحي
+      </a>
+    </li>
+    {% endif %}
 
     <!-- مستودعات المواقع -->
     <li class="nav-section mt-2">مستودعات المواقع (الأوفرهول)</li>

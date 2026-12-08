@@ -806,7 +806,17 @@ def add_to_main_stock(item_id, qty, ref_no="", user_id=None, reason=""):
     return mid
 
 
-def record_opening_inventory(warehouse_id: int, lines: list, user_id=None, reason="", ref_no="", approved_by=None) -> dict:
+def warehouse_has_opening_inventory(warehouse_id: int) -> bool:
+    con = get_db()
+    cnt = con.execute(
+        "SELECT COUNT(*) FROM movements WHERE warehouse_id=? AND type='OPENING' AND is_void=0",
+        (warehouse_id,)
+    ).fetchone()[0]
+    con.close()
+    return cnt > 0
+
+
+def record_opening_inventory(warehouse_id: int, lines: list, user_id=None, reason="", ref_no="", approved_by=None, doc_date=None) -> dict:
     """
     مستند جرد افتتاحي (OPENING):
     - نوع حركة منفصل (OPENING / IN) غير داخل في الفاقد ولا في التسويات.
@@ -852,7 +862,12 @@ def record_opening_inventory(warehouse_id: int, lines: list, user_id=None, reaso
         approver_id = approver["id"]
 
     doc_no = _generate_doc_no("OPN")
-    now_iso = cairo_now_iso()
+    if doc_date and len(str(doc_date).strip()) == 10:
+        tz_suffix = cairo_now().strftime("%z")
+        tz_fmt = f"{tz_suffix[:3]}:{tz_suffix[3:]}" if len(tz_suffix) == 5 else "+02:00"
+        now_iso = f"{str(doc_date).strip()}T{cairo_now().strftime('%H:%M:%S')}{tz_fmt}"
+    else:
+        now_iso = cairo_now_iso()
     movement_ids = []
 
     for line in lines:

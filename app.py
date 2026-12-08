@@ -915,6 +915,36 @@ def transfer():
     return redirect(url_for("factory_dashboard", wid=site_wid))
 
 
+@app.route("/opening")
+@login_required(roles=["admin", "manager", "accounts", "storekeeper"])
+def opening_page():
+    u_obj = _get_session_user()
+    allowed_wh = [w for w in db.get_warehouses("SITE") if can_access_warehouse(w["id"], user=u_obj)]
+
+    wid_arg = request.args.get("wid", "").strip()
+    selected_wh = None
+    if wid_arg and wid_arg.isdigit():
+        selected_wh = require_warehouse_access(int(wid_arg))
+    elif allowed_wh:
+        selected_wh = allowed_wh[0]
+
+    has_opening = db.warehouse_has_opening_inventory(selected_wh["id"]) if selected_wh else False
+    can_approve = session.get("role") in db.APPROVAL_ROLES
+    items = [dict(r) for r in db.get_items()]
+    if not can_view_prices():
+        items = strip_prices(items)
+
+    return render_template(
+        "opening.html",
+        warehouses=allowed_wh,
+        selected_wh=selected_wh,
+        has_opening=has_opening,
+        can_approve=can_approve,
+        items=items,
+        today=db.cairo_now().strftime("%Y-%m-%d"),
+    )
+
+
 @app.route("/opening-inventory", methods=["POST"])
 @login_required(roles=["admin", "manager", "accounts", "storekeeper"])
 def opening_inventory():
@@ -923,8 +953,9 @@ def opening_inventory():
 
     item_id = int(request.form.get("item_id"))
     qty = float(request.form.get("qty", 0))
-    reason = (request.form.get("reason") or "").strip()
+    reason = (request.form.get("reason") or request.form.get("note") or "").strip()
     ref_no = request.form.get("ref_no", "").strip()
+    doc_date = request.form.get("doc_date", "").strip() or None
 
     approved_by = None
     if request.form.get("approve_reopen") == "1" and session.get("role") in db.APPROVAL_ROLES:
@@ -937,13 +968,14 @@ def opening_inventory():
         reason=reason,
         ref_no=ref_no,
         approved_by=approved_by,
+        doc_date=doc_date,
     )
     if res["ok"]:
         flash(f"✅ {res['msg']}", "success")
-        return redirect(url_for("factory_dashboard", wid=warehouse_id) if warehouse_id != 1 else url_for("items_page"))
+        return redirect(url_for("opening_page", wid=warehouse_id))
     status_code = 403 if res.get("requires_approval") else 400
     flash(f"❌ {res['msg']}", "danger")
-    return redirect(url_for("factory_dashboard", wid=warehouse_id) if warehouse_id != 1 else url_for("items_page")), status_code
+    return redirect(url_for("opening_page", wid=warehouse_id)), status_code
 
 
 @app.route("/movement", methods=["POST"])

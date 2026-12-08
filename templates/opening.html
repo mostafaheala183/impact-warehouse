@@ -1,0 +1,107 @@
+{% extends "base.html" %}
+{% block title %}الجرد الافتتاحي – IMPACT WMS{% endblock %}
+{% block page_title %}<i class="bi bi-clipboard-plus-fill me-2"></i>مستند الجرد الافتتاحي (OPENING){% endblock %}
+
+{% block content %}
+<div class="row justify-content-center">
+  <div class="col-lg-8">
+    <div class="card border-0 shadow-sm">
+      <div class="section-header">
+        <i class="bi bi-journal-check accent"></i>
+        <strong>تسجيل رصيد افتتاحي لمستودع فرعي</strong>
+      </div>
+      <div class="card-body">
+        {% if not warehouses %}
+        <div class="alert alert-warning mb-0">
+          لا توجد مستودعات فرعية مسموح لك بتسجيل جرد افتتاحي لها حالياً.
+        </div>
+        {% else %}
+        <!-- اختيار المستودع لتحديث حالة القفل/الموافقة -->
+        <form method="GET" action="{{ url_for('opening_page') }}" class="mb-3">
+          <label class="form-label fw-bold">المستودع الفرعي</label>
+          <select name="wid" class="form-select" onchange="this.form.submit()">
+            {% for w in warehouses %}
+            <option value="{{ w.id }}" {% if selected_wh and selected_wh.id == w.id %}selected{% endif %}>
+              {{ w.name }} ({{ w.status }})
+            </option>
+            {% endfor %}
+          </select>
+        </form>
+
+        {% if has_opening %}
+        <div class="alert alert-warning">
+          <i class="bi bi-lock-fill me-1"></i>
+          <strong>هذا المستودع تم تسجيل جرد افتتاحي له من قبل.</strong>
+          {% if can_approve %}
+            يمكنك بصفتك من أدوار الاعتماد تفعيل خيار الموافقة أدناه لتسجيل جرد افتتاحي إضافي.
+          {% else %}
+            الفورم مقفول ويحتاج موافقة من المدير أو الحسابات أو الأدمن.
+          {% endif %}
+        </div>
+        {% endif %}
+
+        <form method="POST" action="{{ url_for('opening_inventory') }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
+          <input type="hidden" name="warehouse_id" value="{{ selected_wh.id }}"/>
+
+          <div class="row g-3">
+            <div class="col-md-6">
+              <label class="form-label fw-bold">الصنف *</label>
+              <select name="item_id" class="form-select" required {% if has_opening and not can_approve %}disabled{% endif %}>
+                <option value="">– اختر صنفاً –</option>
+                {% for item in items %}
+                <option value="{{ item.id }}">{{ item.code }} – {{ item.name }} ({{ item.unit }})</option>
+                {% endfor %}
+              </select>
+            </div>
+            <div class="col-md-3">
+              <label class="form-label fw-bold">الكمية *</label>
+              <input type="number" name="qty" class="form-control" min="0.001" step="any" required
+                     {% if has_opening and not can_approve %}disabled{% endif %}/>
+            </div>
+            <div class="col-md-3">
+              <label class="form-label fw-bold">التاريخ *</label>
+              <input type="date" name="doc_date" class="form-control" value="{{ today }}" required
+                     {% if has_opening and not can_approve %}disabled{% endif %}/>
+            </div>
+            <div class="col-12">
+              <label class="form-label fw-bold">ملاحظات / السبب (إجباري) *</label>
+              <textarea name="reason" class="form-control" rows="2" required
+                        placeholder="مثال: رصيد افتتاحي عند بدء العمرة..."
+                        {% if has_opening and not can_approve %}disabled{% endif %}></textarea>
+            </div>
+
+            {% if has_opening and can_approve %}
+            <div class="col-12">
+              <div class="form-check p-3 bg-light border rounded">
+                <input class="form-check-input" type="checkbox" name="approve_reopen" value="1" id="approveReopen" required/>
+                <label class="form-check-label fw-bold text-danger" for="approveReopen">
+                  ✅ أوافق على تسجيل جرد افتتاحي إضافي على هذا المستودع (اعتماد إداري)
+                </label>
+              </div>
+            </div>
+            {% endif %}
+          </div>
+
+          <div class="mt-4 d-flex justify-content-end gap-2">
+            {% if not has_opening %}
+            <button type="submit" class="btn btn-primary fw-bold">
+              <i class="bi bi-check-lg me-1"></i>تسجيل الجرد الافتتاحي
+            </button>
+            {% elif can_approve %}
+            <button type="submit" class="btn btn-warning text-dark fw-bold">
+              <i class="bi bi-shield-check me-1"></i>اعتماد وتسجيل الجرد الافتتاحي الإضافي
+            </button>
+            {% else %}
+            <button type="button" class="btn btn-secondary" disabled>
+              <i class="bi bi-lock-fill me-1"></i>مقفول (يحتاج موافقة إدارية)
+            </button>
+            {% endif %}
+          </div>
+        </form>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
