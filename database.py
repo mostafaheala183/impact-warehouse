@@ -1200,7 +1200,7 @@ def get_all_factories_report():
     return [dict(r) for r in rows]
 
 
-def get_movements_log(warehouse_id=None, mtype=None, date_from=None, date_to=None):
+def get_movements_log(warehouse_id=None, warehouse_ids=None, mtype=None, date_from=None, date_to=None):
     con = get_db()
     q = """
         SELECT m.id, m.date, m.type, m.direction, m.doc_no, m.qty, m.cost, m.unit_cost,
@@ -1219,6 +1219,13 @@ def get_movements_log(warehouse_id=None, mtype=None, date_from=None, date_to=Non
     params = []
     if warehouse_id:
         q += " AND m.warehouse_id=?"; params.append(warehouse_id)
+    elif warehouse_ids is not None:
+        if not warehouse_ids:
+            con.close()
+            return []
+        placeholders = ",".join("?" for _ in warehouse_ids)
+        q += f" AND m.warehouse_id IN ({placeholders})"
+        params.extend(warehouse_ids)
     if mtype:
         q += " AND m.type=?"; params.append(mtype)
     if date_from:

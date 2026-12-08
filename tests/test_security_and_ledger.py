@@ -159,7 +159,8 @@ class ImpactWMSTestCase(unittest.TestCase):
         self.db.transfer(wid, 1, 2, 7654.32, user_id=1, reason="تحويل للموقع")
 
         tok = self._login_as("storekeeper", username="keeper", user_id=4)
-        for p in ("/", "/items", "/storekeeper", f"/factory/{wid}", f"/factory/{wid}/closing-report", "/reports/log", "/voucher/1"):
+        tr_vid = self.db.transfer(wid, 1, 1, 7654.32, user_id=1, reason="تجربة إذن")["movement_id"]
+        for p in ("/", "/items", "/storekeeper", f"/factory/{wid}", f"/factory/{wid}/closing-report", "/reports/log", f"/voucher/{tr_vid}"):
             resp = self.client.get(p)
             self.assertEqual(resp.status_code, 200, f"Storekeeper broken on {p}")
             html = resp.data.decode("utf-8")
@@ -638,6 +639,32 @@ class ImpactWMSTestCase(unittest.TestCase):
         wid = self.db.create_site_warehouse("مصنع نظيف", "2026-12-01")
         self.assertFalse(self.db.transfer(wid, 1, 2, 100.0, user_id=1, reason="")["ok"])
         self.assertFalse(self.db.record_movement(wid, 1, "CONSUMED", 1, 100.0, user_id=1, reason="")["ok"])
+
+    # ── 3.5ج.1 عزل /reports/log بدون wid ورفض /voucher بـ 403 للمخزن غير المسموح ──
+    def test_item35c_1_log_and_voucher_warehouse_isolation(self):
+        self.db.add_item("ISO-001", "صاروخ عزل", "قطعة", 500.0, "TLS", 2, "A-1", "عام")
+        rec_mid = self.db.add_to_main_stock(1, 50, "PO-1", user_id=1, reason="توريد رئيسي")
+        wa = self.db.create_site_warehouse("موقع أ", "2026-12-01")
+        wb = self.db.create_site_warehouse("موقع ب", "2026-12-02")
+        tr_a = self.db.transfer(wa, 1, 10, 500.0, user_id=1, reason="تحويل خاص بموقع أ")
+        tr_b = self.db.transfer(wb, 1, 10, 500.0, user_id=1, reason="تحويل خاص بموقع ب")
+
+        self.db.add_user("sk_iso", "StrongPass!Iso", "أمين موقع أ", "storekeeper", must_change_password=0, assigned_warehouse_id=wa)
+        sk = self.db.authenticate_user("sk_iso", "StrongPass!Iso")
+        self._login_as("storekeeper", username="sk_iso", user_id=sk["id"])
+
+        # /reports/log بدون wid يعرض حركات موقع أ فقط (ولا يعرض الرئيسي ولا موقع ب)
+        r_log = self.client.get("/reports/log")
+        self.assertEqual(r_log.status_code, 200)
+        html = r_log.data.decode("utf-8")
+        self.assertIn("تحويل خاص بموقع أ", html)
+        self.assertNotIn("تحويل خاص بموقع ب", html)
+        self.assertNotIn("توريد رئيسي", html)
+
+        # /voucher يقبل حركة موقع أ، ويرفض بـ 403 حركة موقع ب وحركة الرئيسي
+        self.assertEqual(self.client.get(f"/voucher/{tr_a['movement_id']}").status_code, 200)
+        self.assertEqual(self.client.get(f"/voucher/{tr_b['movement_id']}").status_code, 403)
+        self.assertEqual(self.client.get(f"/voucher/{rec_mid}").status_code, 403)
 
 
 if __name__ == "__main__":

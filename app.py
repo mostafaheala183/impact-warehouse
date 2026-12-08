@@ -561,6 +561,7 @@ def print_voucher(mid):
     if not mov:
         flash("رقم الحركة غير موجود.", "danger")
         return redirect(url_for("index"))
+    require_warehouse_access(mov["warehouse_id"])
     if not can_view_prices():
         mov = strip_prices(mov)
     return render_template("voucher.html", mov=mov)
@@ -986,9 +987,11 @@ def movement_log():
     if wid and wid.isdigit():
         require_warehouse_access(int(wid))
     warehouses = [w for w in db.get_warehouses() if can_access_warehouse(w["id"], user=u_obj)]
+    allowed_wids = [w["id"] for w in warehouses]
 
     logs = db.get_movements_log(
-        warehouse_id=int(wid) if wid else None,
+        warehouse_id=int(wid) if (wid and wid.isdigit()) else None,
+        warehouse_ids=None if (wid and wid.isdigit()) else allowed_wids,
         mtype=mtype if mtype else None,
         date_from=date_from if date_from else None,
         date_to=date_to if date_to else None,
