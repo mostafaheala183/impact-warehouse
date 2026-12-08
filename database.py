@@ -2064,3 +2064,46 @@ def get_last_purchase_prices():
     """).fetchall()
     con.close()
     return [dict(r) for r in rows]
+
+
+def get_purchases_report(supplier_id=None, warehouse_id=None, date_from=None, date_to=None):
+    """تقرير المشتريات المستلمة (received) بفلترة على المورد والمستودع والفترة مع مجموع الكمية والقيمة"""
+    con = get_db()
+    q = """
+        SELECT p.id AS invoice_id, p.supplier_invoice_no, p.invoice_date,
+               s.id AS supplier_id, s.code AS supplier_code, s.name AS supplier_name,
+               w.id AS warehouse_id, w.name AS warehouse_name,
+               i.code AS item_code, i.name AS item_name, i.unit,
+               l.qty, l.unit_cost, l.line_total
+        FROM purchase_invoice_lines l
+        JOIN purchase_invoices p ON p.id = l.invoice_id
+        JOIN suppliers s ON s.id = p.supplier_id
+        JOIN warehouses w ON w.id = p.warehouse_id
+        JOIN items i ON i.id = l.item_id
+        WHERE p.status = 'received'
+    """
+    params = []
+    if supplier_id:
+        q += " AND p.supplier_id = ?"
+        params.append(int(supplier_id))
+    if warehouse_id:
+        q += " AND p.warehouse_id = ?"
+        params.append(int(warehouse_id))
+    if date_from:
+        q += " AND p.invoice_date >= ?"
+        params.append(date_from)
+    if date_to:
+        q += " AND p.invoice_date <= ?"
+        params.append(date_to)
+    q += " ORDER BY p.invoice_date DESC, p.id DESC, l.id ASC"
+
+    rows = [dict(r) for r in con.execute(q, params).fetchall()]
+    con.close()
+
+    total_qty = round(sum(float(r["qty"]) for r in rows), 2)
+    total_value = round(sum(float(r["line_total"]) for r in rows), 2)
+    return {
+        "rows": rows,
+        "total_qty": total_qty,
+        "total_value": total_value,
+    }

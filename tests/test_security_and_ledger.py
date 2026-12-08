@@ -951,6 +951,36 @@ class ImpactWMSTestCase(unittest.TestCase):
         self.assertNotIn("1,234.56", html_sk)
         self.assertNotIn("1234.56", html_sk)
 
+    # ── المرحلة 4 (6): تقرير المشتريات /reports/purchases والفلترة ─────────
+    def test_phase4_item6_purchases_report_filters(self):
+        self.db.add_item("PR-001", "أسطوانة قطعية", "قطعة", 50.0, "CON", 10, "B-1", "عام")
+        s1 = self.db.add_supplier("S1", "مورد أول")
+        s2 = self.db.add_supplier("S2", "مورد ثاني")
+        w1 = self.db.create_site_warehouse("موقع مشتريات 1", "2026-12-01")
+
+        p1 = self.db.create_purchase_invoice("F-1", s1, 1, "2026-11-10", [{"item_id": 1, "qty": 10, "unit_cost": 40.0}], created_by=1)
+        p2 = self.db.create_purchase_invoice("F-2", s2, w1, "2026-12-05", [{"item_id": 1, "qty": 20, "unit_cost": 55.0}], created_by=1)
+        self.db.receive_purchase_invoice(p1, user_id=1)
+        self.db.receive_purchase_invoice(p2, user_id=1)
+
+        # بدون فلترة: الكمية = 30، القيمة = 400 + 1100 = 1500
+        rep_all = self.db.get_purchases_report()
+        self.assertEqual(rep_all["total_qty"], 30.0)
+        self.assertEqual(rep_all["total_value"], 1500.0)
+
+        # فلترة بالمورد + المستودع + الفترة
+        rep_s2 = self.db.get_purchases_report(supplier_id=s2, warehouse_id=w1, date_from="2026-12-01", date_to="2026-12-31")
+        self.assertEqual(rep_s2["total_qty"], 20.0)
+        self.assertEqual(rep_s2["total_value"], 1100.0)
+
+        # صلاحيات /reports/purchases: storekeeper مرفوض، manager/accounts مقبول
+        self._login_as("storekeeper", username="keeper", user_id=4)
+        self.assertEqual(self.client.get("/reports/purchases").status_code, 302)
+        self._login_as("accounts", username="accounts", user_id=3)
+        r = self.client.get(f"/reports/purchases?supplier_id={s2}&warehouse_id={w1}&from=2026-12-01&to=2026-12-31")
+        self.assertEqual(r.status_code, 200)
+        self.assertIn("1,100.00", r.data.decode("utf-8"))
+
 
 if __name__ == "__main__":
     unittest.main()

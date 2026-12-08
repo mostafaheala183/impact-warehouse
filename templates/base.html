@@ -192,6 +192,12 @@
         <i class="bi bi-exclamation-diamond-fill text-danger"></i> تقرير الفاقد المجمع
       </a>
     </li>
+    <li class="nav-item">
+      <a href="{{ url_for('purchases_report') }}"
+         class="nav-link {% if request.endpoint=='purchases_report' %}active{% endif %}">
+        <i class="bi bi-cart-check-fill text-success"></i> تقرير المشتريات
+      </a>
+    </li>
     {% endif %}
     <li class="nav-item">
       <a href="{{ url_for('movement_log') }}"

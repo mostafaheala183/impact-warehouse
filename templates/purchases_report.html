@@ -1,0 +1,111 @@
+{% extends "base.html" %}
+{% block title %}تقرير المشتريات – IMPACT WMS{% endblock %}
+{% block page_title %}<i class="bi bi-cart-check-fill me-2"></i>تقرير المشتريات (حسب المورد والمستودع والفترة){% endblock %}
+
+{% block content %}
+<div class="card border-0 shadow-sm mb-4">
+  <div class="card-body">
+    <form method="GET" class="row g-3 align-items-end">
+      <div class="col-md-3">
+        <label class="form-label small fw-bold">المورد</label>
+        <select name="supplier_id" class="form-select form-select-sm">
+          <option value="">كل الموردين</option>
+          {% for s in suppliers %}
+          <option value="{{ s.id }}" {% if filters.supplier_id == s.id|string %}selected{% endif %}>{{ s.code }} – {{ s.name }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="col-md-3">
+        <label class="form-label small fw-bold">المستودع</label>
+        <select name="warehouse_id" class="form-select form-select-sm">
+          <option value="">كل المستودعات</option>
+          {% for w in warehouses %}
+          <option value="{{ w.id }}" {% if filters.warehouse_id == w.id|string %}selected{% endif %}>{{ w.name }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="col-md-2">
+        <label class="form-label small fw-bold">من تاريخ</label>
+        <input type="date" name="from" class="form-control form-control-sm" value="{{ filters.from }}"/>
+      </div>
+      <div class="col-md-2">
+        <label class="form-label small fw-bold">إلى تاريخ</label>
+        <input type="date" name="to" class="form-control form-control-sm" value="{{ filters.to }}"/>
+      </div>
+      <div class="col-auto">
+        <button type="submit" class="btn btn-primary btn-sm"><i class="bi bi-funnel me-1"></i>تصفية</button>
+        <a href="{{ url_for('purchases_report') }}" class="btn btn-secondary btn-sm">إعادة تعيين</a>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div class="row g-3 mb-4">
+  <div class="col-md-6">
+    <div class="card kpi-card p-3">
+      <div class="text-muted small">إجمالي الكمية المشتراة</div>
+      <div class="fs-4 fw-bold text-primary">{{ "{:,.2f}".format(data.total_qty) }} وحدة</div>
+    </div>
+  </div>
+  <div class="col-md-6">
+    <div class="card kpi-card p-3 border border-success">
+      <div class="text-success small fw-bold">إجمالي قيمة المشتريات</div>
+      <div class="fs-4 fw-bold text-success">{{ "{:,.2f}".format(data.total_value) }} ج.م</div>
+    </div>
+  </div>
+</div>
+
+<div class="card border-0 shadow-sm">
+  <div class="section-header">
+    <i class="bi bi-table accent"></i>
+    <strong>تفاصيل المشتريات المستلمة</strong>
+    <span class="badge bg-warning text-dark ms-auto">{{ data.rows|length }} سطر</span>
+  </div>
+  <div class="card-body p-0">
+    <div class="table-responsive">
+      <table class="table table-hover table-sm align-middle mb-0">
+        <thead>
+          <tr>
+            <th>التاريخ</th>
+            <th>رقم الفاتورة</th>
+            <th>المورد</th>
+            <th>المستودع</th>
+            <th>كود الصنف</th>
+            <th>الصنف</th>
+            <th class="text-center">الكمية</th>
+            <th class="text-center">سعر الوحدة</th>
+            <th class="text-center">القيمة (ج.م)</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for r in data.rows %}
+          <tr>
+            <td class="small">{{ r.invoice_date }}</td>
+            <td><code>{{ r.supplier_invoice_no }}</code></td>
+            <td class="fw-semibold">{{ r.supplier_name }}</td>
+            <td class="small">{{ r.warehouse_name }}</td>
+            <td><code>{{ r.item_code }}</code></td>
+            <td>{{ r.item_name }}</td>
+            <td class="text-center fw-semibold">{{ "{:,.2f}".format(r.qty) }} {{ r.unit }}</td>
+            <td class="text-center">{{ "{:,.2f}".format(r.unit_cost) }}</td>
+            <td class="text-center fw-bold text-primary">{{ "{:,.2f}".format(r.line_total) }}</td>
+          </tr>
+          {% else %}
+          <tr><td colspan="9" class="text-center text-muted py-5">لا توجد مشتريات مستلمة مطابقة للفلترة.</td></tr>
+          {% endfor %}
+        </tbody>
+        {% if data.rows %}
+        <tfoot>
+          <tr class="table-warning fw-bold">
+            <td colspan="6" class="text-center">الإجمالي</td>
+            <td class="text-center">{{ "{:,.2f}".format(data.total_qty) }}</td>
+            <td></td>
+            <td class="text-center text-primary fs-6">{{ "{:,.2f}".format(data.total_value) }} ج.م</td>
+          </tr>
+        </tfoot>
+        {% endif %}
+      </table>
+    </div>
+  </div>
+</div>
+{% endblock %}

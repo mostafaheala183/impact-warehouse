@@ -837,6 +837,34 @@ def overhaul_closing_report(wid):
     return render_template("closing_report.html", report=report)
 
 
+@app.route("/reports/purchases")
+@login_required(roles=["admin", "manager", "accounts"])
+def purchases_report():
+    supplier_id = request.args.get("supplier_id", "").strip()
+    warehouse_id = request.args.get("warehouse_id", "").strip()
+    date_from = request.args.get("from", "").strip() or None
+    date_to = request.args.get("to", "").strip() or None
+
+    data = db.get_purchases_report(
+        supplier_id=int(supplier_id) if supplier_id.isdigit() else None,
+        warehouse_id=int(warehouse_id) if warehouse_id.isdigit() else None,
+        date_from=date_from,
+        date_to=date_to,
+    )
+    return render_template(
+        "purchases_report.html",
+        data=data,
+        suppliers=db.get_suppliers(only_active=False),
+        warehouses=db.get_warehouses(),
+        filters={
+            "supplier_id": supplier_id,
+            "warehouse_id": warehouse_id,
+            "from": date_from or "",
+            "to": date_to or "",
+        },
+    )
+
+
 @app.route("/reports/loss")
 @login_required(roles=["admin", "manager", "accounts"])
 def loss_report():
