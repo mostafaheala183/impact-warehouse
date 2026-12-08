@@ -194,9 +194,6 @@ def init_db():
             FOREIGN KEY (invoice_id) REFERENCES purchase_invoices(id),
             FOREIGN KEY (item_id)    REFERENCES items(id)
         );
-
-        CREATE INDEX IF NOT EXISTS idx_movements_wh_item_date ON movements (warehouse_id, item_id, date);
-        CREATE INDEX IF NOT EXISTS idx_movements_doc_no ON movements (doc_no);
     """)
 
     # ترقية الجداول القديمة بأمان
@@ -231,6 +228,10 @@ def init_db():
             cur.execute(f"ALTER TABLE {tbl} ADD COLUMN {col} {definition};")
         except sqlite3.OperationalError:
             pass
+
+    # إنشاء الفهارس بعد ترقية الأعمدة لضمان التوافق مع قواعد البيانات القديمة
+    cur.execute("CREATE INDEX IF NOT EXISTS idx_movements_wh_item_date ON movements (warehouse_id, item_id, date);")
+    cur.execute("CREATE INDEX IF NOT EXISTS idx_movements_doc_no ON movements (doc_no);")
 
     # المستودع الرئيسي الدائم
     cur.execute("""
