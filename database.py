@@ -2169,11 +2169,27 @@ def cancel_purchase_invoice_receipt(pid, reason: str, user_id=None) -> dict:
     now_iso = cairo_now_iso()
     if doc_no:
         movs = cur.execute(
-            "SELECT warehouse_id, item_id FROM movements WHERE doc_no=? AND is_void=0",
+            "SELECT warehouse_id, item_id, qty FROM movements WHERE doc_no=? AND is_void=0",
             (doc_no,)
         ).fetchall()
+
+        # التحقق قبل الإلغاء: هل سيصبح رصيد أي صنف سالباً بعد إلغاء الاستلام؟
+        remove_by_pair = {}
         for m in movs:
-            affected_pairs.add((m["warehouse_id"], m["item_id"]))
+            key = (m["warehouse_id"], m["item_id"])
+            remove_by_pair[key] = remove_by_pair.get(key, 0.0) + abs(float(m["qty"]))
+            affected_pairs.add(key)
+
+        for (wid, iid), cancel_qty in remove_by_pair.items():
+            row_stk = cur.execute("SELECT qty FROM stock WHERE warehouse_id=? AND item_id=?", (wid, iid)).fetchone()
+            cur_qty = float(row_stk["qty"]) if row_stk else 0.0
+            if (cur_qty - cancel_qty) < -1e-6:
+                con.close()
+                return {
+                    "ok": False,
+                    "msg": "لا يمكن إلغاء استلام الفاتورة لأن البضاعة اتصرفت أو اتحولت بعد الاستلام وسيؤدي الإلغاء إلى رصيد سالب."
+                }
+
         cur.execute(
             "UPDATE movements SET is_void=1, void_reason=?, voided_by=?, voided_at=? WHERE doc_no=? AND is_void=0",
             (f"إلغاء استلام فاتورة #{inv['supplier_invoice_no']}: {reason_clean}", user_id, now_iso, doc_no)

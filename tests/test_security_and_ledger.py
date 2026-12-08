@@ -1214,6 +1214,35 @@ class ImpactWMSTestCase(unittest.TestCase):
         self.assertTrue(rec2["ok"])
         self.assertEqual(self.db.get_purchase_invoice(pid)["status"], "received")
 
+    # ── دفعة صغيرة (1): إلغاء الاستلام ميعملش رصيد سالب (فرعي + رئيسي) ──────
+    def test_smallfix_item1_cancel_receipt_blocks_negative_stock(self):
+        self.db.add_item("NEG-001", "صاروخ رصيد سالب", "قطعة", 500.0, "TLS", 2, "A-1", "عام")
+        sup_id = self.db.add_supplier("SUP-NEG", "مورد")
+        wa = self.db.create_site_warehouse("موقع سالب", "2026-12-01")
+
+        # 1) على مخزن فرعي: استلام 8، استهلاك 5 (الرصيد 3) -> إلغاء الاستلام يترفض 400
+        pid_site = self.db.create_purchase_invoice("NEG-S1", sup_id, wa, "2026-12-05", [{"item_id": 1, "qty": 8, "unit_cost": 500.0}], created_by=1)
+        self.assertTrue(self.db.receive_purchase_invoice(pid_site, user_id=1)["ok"])
+        self.assertTrue(self.db.record_movement(wa, 1, "CONSUMED", 5, 500.0, user_id=1, reason="استهلاك")["ok"])
+
+        tok = self._login_as("accounts", username="accounts", user_id=3)
+        r_site = self.client.post(f"/purchase-invoices/{pid_site}/cancel-receipt", data={"csrf_token": tok, "reason": "محاولة إلغاء"})
+        self.assertEqual(r_site.status_code, 400)
+        self.assertEqual(self.db.get_purchase_invoice(pid_site)["status"], "received")
+        con = self.db.get_db()
+        self.assertEqual(con.execute("SELECT qty FROM stock WHERE warehouse_id=? AND item_id=1", (wa,)).fetchone()[0], 3.0)
+
+        # 2) على المخزن الرئيسي: استلام 10، تحويل 10 لموقع -> إلغاء الاستلام يترفض 400
+        pid_main = self.db.create_purchase_invoice("NEG-M1", sup_id, 1, "2026-12-05", [{"item_id": 1, "qty": 10, "unit_cost": 500.0}], created_by=1)
+        self.assertTrue(self.db.receive_purchase_invoice(pid_main, user_id=1)["ok"])
+        self.assertTrue(self.db.transfer(wa, 1, 10, 500.0, user_id=1, reason="تحويل كامل")["ok"])
+
+        r_main = self.client.post(f"/purchase-invoices/{pid_main}/cancel-receipt", data={"csrf_token": tok, "reason": "محاولة إلغاء رئيسي"})
+        self.assertEqual(r_main.status_code, 400)
+        self.assertEqual(self.db.get_purchase_invoice(pid_main)["status"], "received")
+        self.assertEqual(con.execute("SELECT qty FROM stock WHERE warehouse_id=1 AND item_id=1").fetchone()[0], 0.0)
+        con.close()
+
 
 if __name__ == "__main__":
     unittest.main()
