@@ -1368,6 +1368,24 @@ def purchase_invoice_cancel(pid):
     return redirect(url_for("purchase_invoice_detail", pid=pid)), 400
 
 
+@app.route("/purchase-invoices/<int:pid>/cancel-receipt", methods=["POST"])
+@login_required()
+def purchase_invoice_cancel_receipt(pid):
+    _require_purchase_manager()
+    inv = db.get_purchase_invoice(pid)
+    if not inv:
+        abort(404, description="فاتورة الشراء غير موجودة.")
+    require_warehouse_access(inv["warehouse_id"])
+
+    reason = (request.form.get("reason") or "").strip()
+    res = db.cancel_purchase_invoice_receipt(pid, reason=reason, user_id=session.get("user_id"))
+    if res["ok"]:
+        flash(f"↩️ {res['msg']}", "warning")
+        return redirect(url_for("purchase_invoice_detail", pid=pid))
+    flash(f"❌ {res['msg']}", "danger")
+    return redirect(url_for("purchase_invoice_detail", pid=pid)), 400
+
+
 # ═══════════════════════════════════════════════════════════════════════════════
 # BACKUP & HEALTH CHECK
 # ═══════════════════════════════════════════════════════════════════════════════

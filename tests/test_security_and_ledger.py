@@ -1179,6 +1179,41 @@ class ImpactWMSTestCase(unittest.TestCase):
         self.assertEqual(r_rec.status_code, 302)
         self.assertEqual(self.db.get_purchase_invoice(pid_ok)["status"], "received")
 
+    # ── دفعة تصليح قبل المرحلة 5 (5): منع void مباشر لحركة فاتورة + إلغاء الاستلام لإرجاعها draft ──
+    def test_fix_item5_void_purchase_movement_and_cancel_receipt(self):
+        self.db.add_item("VP-001", "صاروخ إلغاء استلام", "قطعة", 500.0, "TLS", 2, "A-1", "عام")
+        sup_id = self.db.add_supplier("SUP-VP1", "مورد إلغاء")
+        wa = self.db.create_site_warehouse("موقع إلغاء", "2026-12-01")
+
+        pid = self.db.create_purchase_invoice("VP-100", sup_id, wa, "2026-12-05", [{"item_id": 1, "qty": 8, "unit_cost": 500.0}], created_by=1)
+        rec = self.db.receive_purchase_invoice(pid, user_id=1)
+        self.assertTrue(rec["ok"])
+        mov_id = rec["movement_ids"][0]
+
+        # الحالة 1: محاولة void مباشر على حركة الفاتورة تترفض برسالة واضحة، وتبقى الفاتورة received والرصيد 8
+        v_direct = self.db.void_movement(mov_id, "محاولة إلغاء مباشر", user_id=1)
+        self.assertFalse(v_direct["ok"])
+        self.assertIn("فاتورة الشراء", v_direct["msg"])
+        self.assertEqual(self.db.get_purchase_invoice(pid)["status"], "received")
+        con = self.db.get_db()
+        self.assertEqual(con.execute("SELECT qty FROM stock WHERE warehouse_id=? AND item_id=1", (wa,)).fetchone()[0], 8.0)
+
+        # الحالة 2: إلغاء الاستلام عبر /purchase-invoices/<pid>/cancel-receipt يلغي الحركات، يصفر الرصيد، ويرجع الفاتورة draft
+        tok = self._login_as("accounts", username="accounts", user_id=3)
+        r_cancel = self.client.post(f"/purchase-invoices/{pid}/cancel-receipt", data={
+            "csrf_token": tok, "reason": "خطأ في كمية الفاتورة"
+        })
+        self.assertEqual(r_cancel.status_code, 302)
+        self.assertEqual(self.db.get_purchase_invoice(pid)["status"], "draft")
+        self.assertEqual(con.execute("SELECT qty FROM stock WHERE warehouse_id=? AND item_id=1", (wa,)).fetchone()[0], 0.0)
+        self.assertEqual(con.execute("SELECT is_void FROM movements WHERE id=?", (mov_id,)).fetchone()[0], 1)
+        con.close()
+
+        # ويمكن استلام الفاتورة مجدداً بعد رجوعها draft
+        rec2 = self.db.receive_purchase_invoice(pid, user_id=1)
+        self.assertTrue(rec2["ok"])
+        self.assertEqual(self.db.get_purchase_invoice(pid)["status"], "received")
+
 
 if __name__ == "__main__":
     unittest.main()

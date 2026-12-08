@@ -175,6 +175,7 @@ def init_db():
             created_by          INTEGER,
             received_by         INTEGER,
             received_at         TEXT,
+            receive_doc_no      TEXT    NOT NULL DEFAULT '',
             notes               TEXT    NOT NULL DEFAULT '',
             created_at          TEXT    NOT NULL,
             FOREIGN KEY (supplier_id)  REFERENCES suppliers(id),
@@ -223,6 +224,7 @@ def init_db():
         ("movements", "is_backfill", "INTEGER NOT NULL DEFAULT 0"),
         ("movements", "approved_by", "INTEGER"),
         ("login_attempts", "window_start", "REAL NOT NULL DEFAULT 0"),
+        ("purchase_invoices", "receive_doc_no", "TEXT NOT NULL DEFAULT ''"),
     ]
     for tbl, col, definition in migrations:
         try:
@@ -1261,6 +1263,20 @@ def void_movement(mid: int, reason: str, user_id=None) -> dict:
         con.close()
         return {"ok": False, "msg": "الحركة ملغاة بالفعل."}
 
+    # منع إلغاء حركة تابعة لفاتورة شراء مستلمة مباشرة حتى لا تصبح الفاتورة received بدون بضاعة
+    if mov["doc_no"]:
+        linked_inv = cur.execute(
+            "SELECT id, supplier_invoice_no FROM purchase_invoices WHERE receive_doc_no=? AND status='received'",
+            (mov["doc_no"],)
+        ).fetchone()
+        if linked_inv:
+            con.close()
+            return {
+                "ok": False,
+                "msg": f"لا يمكن إلغاء حركة استلام فاتورة الشراء (#{linked_inv['supplier_invoice_no']}) مباشرة؛ "
+                       f"يجب إلغاء استلام الفاتورة أولاً من شاشة الفاتورة لتعود إلى مسودة (draft)."
+            }
+
     now_iso = cairo_now_iso()
     affected_pairs = set()
 
@@ -2104,8 +2120,8 @@ def receive_purchase_invoice(pid, user_id=None) -> dict:
             movement_ids.append(mid)
 
         cur.execute(
-            "UPDATE purchase_invoices SET status='received', received_by=?, received_at=? WHERE id=? AND status='draft'",
-            (user_id, cairo_now_iso(), pid)
+            "UPDATE purchase_invoices SET status='received', received_by=?, received_at=?, receive_doc_no=? WHERE id=? AND status='draft'",
+            (user_id, cairo_now_iso(), doc_no, pid)
         )
         con.commit()
     except Exception as e:
@@ -2119,6 +2135,62 @@ def receive_purchase_invoice(pid, user_id=None) -> dict:
         "msg": f"تم استلام الفاتورة #{inv['supplier_invoice_no']} وتسجيل {len(movement_ids)} حركة IN ({doc_no}).",
         "doc_no": doc_no,
         "movement_ids": movement_ids,
+    }
+
+
+def cancel_purchase_invoice_receipt(pid, reason: str, user_id=None) -> dict:
+    """
+    إلغاء استلام فاتورة شراء مستلمة بأمان:
+    - يلغي (void) جميع حركات الاستلام المرتبطة برقم مستند الفاتورة مع سبب
+    - يعيد حساب رصيد المخزن من الليدجر
+    - يعيد الفاتورة إلى حالة draft ويمسح بيانات الاستلام حتى يمكن تعديلها أو استلامها مجدداً
+    """
+    reason_clean = (reason or "").strip()
+    if not reason_clean:
+        return {"ok": False, "msg": "سبب إلغاء استلام الفاتورة إجباري."}
+
+    con = get_db()
+    cur = con.cursor()
+    inv = cur.execute("SELECT * FROM purchase_invoices WHERE id=?", (pid,)).fetchone()
+    if not inv:
+        con.close()
+        return {"ok": False, "msg": "الفاتورة غير موجودة."}
+    if inv["status"] != "received":
+        con.close()
+        return {"ok": False, "msg": "يمكن إلغاء الاستلام فقط للفواتير المستلمة (received)."}
+
+    chk = _check_warehouse_writable(cur, inv["warehouse_id"], allow_closing=True)
+    if not chk["ok"]:
+        con.close()
+        return chk
+
+    doc_no = (inv["receive_doc_no"] or "").strip()
+    affected_pairs = set()
+    now_iso = cairo_now_iso()
+    if doc_no:
+        movs = cur.execute(
+            "SELECT warehouse_id, item_id FROM movements WHERE doc_no=? AND is_void=0",
+            (doc_no,)
+        ).fetchall()
+        for m in movs:
+            affected_pairs.add((m["warehouse_id"], m["item_id"]))
+        cur.execute(
+            "UPDATE movements SET is_void=1, void_reason=?, voided_by=?, voided_at=? WHERE doc_no=? AND is_void=0",
+            (f"إلغاء استلام فاتورة #{inv['supplier_invoice_no']}: {reason_clean}", user_id, now_iso, doc_no)
+        )
+
+    cur.execute(
+        "UPDATE purchase_invoices SET status='draft', received_by=NULL, received_at=NULL, receive_doc_no='' WHERE id=?",
+        (pid,)
+    )
+    for wid, iid in affected_pairs:
+        _sync_stock_pair(cur, wid, iid)
+
+    con.commit()
+    con.close()
+    return {
+        "ok": True,
+        "msg": f"تم إلغاء استلام الفاتورة #{inv['supplier_invoice_no']} وإرجاعها إلى مسودة (draft) مع تحديث الرصيد."
     }
 
 

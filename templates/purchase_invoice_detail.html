@@ -16,7 +16,7 @@
         {% else %}<span class="badge bg-warning text-dark">مسودة (draft)</span>{% endif %}
       </div>
     </div>
-    <div class="d-flex gap-2">
+    <div class="d-flex gap-2 flex-wrap align-items-center">
       <a href="{{ url_for('purchase_invoices_page') }}" class="btn btn-sm btn-outline-secondary">العودة للفواتير</a>
       {% if inv.status == 'draft' %}
       <form method="POST" action="{{ url_for('purchase_invoice_receive', pid=inv.id) }}" class="d-inline"
@@ -31,6 +31,14 @@
         <button type="submit" class="btn btn-sm btn-outline-danger">إلغاء المسودة</button>
       </form>
       {% endif %}
+      {% endif %}
+      {% if inv.status == 'received' and current_user.role in ('admin', 'manager', 'accounts') %}
+      <form method="POST" action="{{ url_for('purchase_invoice_cancel_receipt', pid=inv.id) }}" class="d-inline-flex gap-1 align-items-center"
+            onsubmit="return confirm('إلغاء استلام الفاتورة وإرجاعها لمسودة (draft) وإلغاء حركاتها في الليدجر؟')">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
+        <input type="text" name="reason" class="form-control form-control-sm" placeholder="سبب إلغاء الاستلام" required style="width:180px;"/>
+        <button type="submit" class="btn btn-sm btn-outline-danger text-nowrap">إلغاء الاستلام (إرجاع draft)</button>
+      </form>
       {% endif %}
     </div>
   </div>
