@@ -1699,7 +1699,32 @@ def get_loss_summary_report(factory=None, date_from=None, date_to=None) -> dict:
         q += " GROUP BY i.id"
         item_rows = con.execute(q, params).fetchall()
 
-        if (date_from or date_to) and not item_rows:
+        # حساب رصيد بداية الفترة: مجموع كل الحركات غير الملغاة قبل date_from لكل مستودع
+        prior_opening_qty = 0.0
+        prior_opening_cost = 0.0
+        if date_from:
+            prior_rows = con.execute(
+                """
+                SELECT m.type, m.direction, m.qty, m.cost
+                FROM movements m
+                WHERE m.warehouse_id = ? AND m.is_void = 0 AND m.date < ?
+                """,
+                (w["id"], date_from)
+            ).fetchall()
+            for pr in prior_rows:
+                delta_q = _movement_signed_delta(pr["type"], pr["qty"], pr["direction"])
+                if pr["type"] == "ADJUSTMENT":
+                    delta_c = float(pr["cost"])
+                elif pr["type"] in IN_MOVEMENT_TYPES:
+                    delta_c = abs(float(pr["cost"]))
+                elif pr["type"] in OUT_MOVEMENT_TYPES:
+                    delta_c = -abs(float(pr["cost"]))
+                else:
+                    delta_c = abs(float(pr["cost"])) if pr["direction"] == "IN" else -abs(float(pr["cost"]))
+                prior_opening_qty += delta_q
+                prior_opening_cost += delta_c
+
+        if (date_from or date_to) and not item_rows and abs(prior_opening_qty) < 1e-6:
             continue
 
         ov = {
@@ -1708,8 +1733,8 @@ def get_loss_summary_report(factory=None, date_from=None, date_to=None) -> dict:
             "factory": w["factory"],
             "overhaul_date": w["overhaul_date"],
             "status": w["status"] or "OPEN",
-            "opening_qty": 0.0,
-            "opening_cost": 0.0,
+            "opening_qty": round(prior_opening_qty, 2),
+            "opening_cost": round(prior_opening_cost, 2),
             "received_cost": 0.0,
             "transferred_cost": 0.0,
             "returned_cost": 0.0,

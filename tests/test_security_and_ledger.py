@@ -1089,6 +1089,31 @@ class ImpactWMSTestCase(unittest.TestCase):
         loss_rep = self.db.get_loss_summary_report(factory="مصنع مشتريات مباشرة")
         self.assertEqual(loss_rep["grand_totals"]["received_cost"], 3000.0)
 
+    # ── دفعة تصليح قبل المرحلة 5 (2): الرصيد الافتتاحي في تقرير الفقد كرصيد بداية الفترة ──
+    def test_fix_item2_loss_report_period_opening_balance(self):
+        self.db.add_item("PER-001", "صاروخ فترة", "قطعة", 500.0, "TLS", 2, "A-1", "عام")
+        self.db.add_to_main_stock(1, 50, "PO-1", user_id=1, reason="توريد")
+        wid = self.db.create_site_warehouse("مصنع فترة", "2026-12-01")
+
+        # جرد افتتاحي 10 بتاريخ 2026-12-01 + تحويل 5 بتاريخ 2026-12-02 (قيمة 7500)
+        self.db.record_opening_inventory(wid, [{"item_id": 1, "qty": 10}], user_id=1, reason="افتتاحي", doc_date="2026-12-01")
+        tr = self.db.transfer(wid, 1, 5, 500.0, user_id=1, reason="تحويل")
+        con = self.db.get_db()
+        con.execute("UPDATE movements SET date='2026-12-02T10:00:00+02:00' WHERE doc_no=?", (tr["doc_no"],))
+        con.commit()
+        con.close()
+
+        # الحالة 1: فترة تشمل الجرد الافتتاحي (2026-12-01 .. 2026-12-31) -> رصيد افتتاحي 10 (5000 ج.م)
+        rep_inc = self.db.get_loss_summary_report(factory="مصنع فترة", date_from="2026-12-01", date_to="2026-12-31")
+        self.assertEqual(rep_inc["by_overhaul"][0]["opening_qty"], 10.0)
+        self.assertEqual(rep_inc["by_overhaul"][0]["opening_cost"], 5000.0)
+
+        # الحالة 2: فترة تبدأ بعد الجرد الافتتاحي والتحويل (2026-12-05 .. 2026-12-31) -> رصيد بداية الفترة 15 (7500 ج.م) وليس صفراً!
+        rep_after = self.db.get_loss_summary_report(factory="مصنع فترة", date_from="2026-12-05", date_to="2026-12-31")
+        self.assertEqual(len(rep_after["by_overhaul"]), 1)
+        self.assertEqual(rep_after["by_overhaul"][0]["opening_qty"], 15.0)
+        self.assertEqual(rep_after["by_overhaul"][0]["opening_cost"], 7500.0)
+
 
 if __name__ == "__main__":
     unittest.main()
