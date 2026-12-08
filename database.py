@@ -1073,7 +1073,9 @@ def get_manager_analytics():
 def get_overhaul_closing_report(warehouse_id: int) -> dict:
     """
     تقرير إقفال العمرة التفصيلي:
-    كل عدة خرجت من الرئيسي للعمرة، واللي رجع، واللي مرجعش، واللي رجع تالف، وقيمة الفاقد بالجنيه.
+    - يحسب من السجل: خرج، رجع سليم، مستهلك، تالف، مفقود، التسويات، ومرجعش.
+    - يستخدم سعر الحركة وقتها (m.unit_cost) وليس سعر الصنف اليوم.
+    - يضيف سطر مطابقة: مجموع الحركات = الرصيد الحالي (stock)، وإذا وجد فرق يظهر بالجنيه.
     """
     con = get_db()
     wh = con.execute("""
@@ -1088,7 +1090,8 @@ def get_overhaul_closing_report(warehouse_id: int) -> dict:
 
     rows = con.execute("""
         SELECT
-            i.id AS item_id, i.code, i.name, i.unit, i.unit_cost, i.category,
+            i.id AS item_id, i.code, i.name, i.unit, i.category,
+            COALESCE(s.qty, 0) AS current_stock_qty,
             COALESCE(SUM(CASE WHEN m.type='TRANSFERRED' THEN m.qty ELSE 0 END), 0) AS transferred_qty,
             COALESCE(SUM(CASE WHEN m.type='TRANSFERRED' THEN m.cost ELSE 0 END), 0) AS transferred_cost,
             COALESCE(SUM(CASE WHEN m.type='RETURNED' THEN m.qty ELSE 0 END), 0) AS returned_qty,
@@ -1098,9 +1101,13 @@ def get_overhaul_closing_report(warehouse_id: int) -> dict:
             COALESCE(SUM(CASE WHEN m.type='DAMAGED' THEN m.qty ELSE 0 END), 0) AS damaged_qty,
             COALESCE(SUM(CASE WHEN m.type='DAMAGED' THEN m.cost ELSE 0 END), 0) AS damaged_cost,
             COALESCE(SUM(CASE WHEN m.type='LOSS' THEN m.qty ELSE 0 END), 0) AS loss_qty,
-            COALESCE(SUM(CASE WHEN m.type='LOSS' THEN m.cost ELSE 0 END), 0) AS loss_cost
+            COALESCE(SUM(CASE WHEN m.type='LOSS' THEN m.cost ELSE 0 END), 0) AS loss_cost,
+            COALESCE(SUM(CASE WHEN m.type='ADJUSTMENT' THEN m.qty ELSE 0 END), 0) AS adjustment_qty,
+            COALESCE(SUM(CASE WHEN m.type='ADJUSTMENT' THEN m.cost ELSE 0 END), 0) AS adjustment_cost,
+            COALESCE(AVG(NULLIF(m.unit_cost, 0)), 0) AS avg_mov_unit_cost
         FROM movements m
         JOIN items i ON i.id = m.item_id
+        LEFT JOIN stock s ON s.warehouse_id = m.warehouse_id AND s.item_id = m.item_id
         WHERE m.warehouse_id = ? AND m.is_void = 0
         GROUP BY i.id
         ORDER BY i.name
@@ -1114,20 +1121,37 @@ def get_overhaul_closing_report(warehouse_id: int) -> dict:
         "consumed_qty": 0.0, "consumed_cost": 0.0,
         "damaged_qty": 0.0, "damaged_cost": 0.0,
         "loss_qty": 0.0, "loss_cost": 0.0,
+        "adjustment_qty": 0.0, "adjustment_cost": 0.0,
         "unreturned_qty": 0.0, "unreturned_cost": 0.0,
         "total_loss_value": 0.0,
+        "ledger_balance_qty": 0.0,
+        "current_stock_qty": 0.0,
+        "reconciliation_diff_qty": 0.0,
+        "reconciliation_diff_egp": 0.0,
     }
 
     for r in rows:
         t_qty = float(r["transferred_qty"])
+        t_cost = float(r["transferred_cost"])
         ret_qty = float(r["returned_qty"])
         con_qty = float(r["consumed_qty"])
         dam_qty = float(r["damaged_qty"])
         los_qty = float(r["loss_qty"])
-        unret_qty = max(0.0, round(t_qty - ret_qty - con_qty - dam_qty - los_qty, 6))
+        adj_qty = float(r["adjustment_qty"])
+        adj_cost = float(r["adjustment_cost"])
 
-        unit_cost = float(r["unit_cost"])
-        unret_cost = round(unret_qty * unit_cost, 2)
+        # سعر الحركة وقتها (وليس سعر الصنف اليوم)
+        mov_unit_cost = round(t_cost / t_qty, 4) if t_qty > 0 else float(r["avg_mov_unit_cost"])
+
+        # الرصيد المحسوب من مجموع الحركات = خرج + تسويات - رجع - مستهلك - تالف - مفقود
+        ledger_bal = round(t_qty + adj_qty - ret_qty - con_qty - dam_qty - los_qty, 6)
+        unret_qty = max(0.0, ledger_bal)
+        cur_stock = round(float(r["current_stock_qty"]), 6)
+
+        diff_qty = round(cur_stock - ledger_bal, 6)
+        diff_egp = round(diff_qty * mov_unit_cost, 2)
+
+        unret_cost = round(unret_qty * mov_unit_cost, 2)
         dam_cost = float(r["damaged_cost"])
         los_cost = float(r["loss_cost"])
         total_loss_val = round(dam_cost + los_cost + unret_cost, 2)
@@ -1138,9 +1162,9 @@ def get_overhaul_closing_report(warehouse_id: int) -> dict:
             "name": r["name"],
             "unit": r["unit"],
             "category": r["category"],
-            "unit_cost": unit_cost,
+            "unit_cost": mov_unit_cost,
             "transferred_qty": t_qty,
-            "transferred_cost": float(r["transferred_cost"]),
+            "transferred_cost": t_cost,
             "returned_qty": ret_qty,
             "returned_cost": float(r["returned_cost"]),
             "consumed_qty": con_qty,
@@ -1149,19 +1173,34 @@ def get_overhaul_closing_report(warehouse_id: int) -> dict:
             "damaged_cost": dam_cost,
             "loss_qty": los_qty,
             "loss_cost": los_cost,
+            "adjustment_qty": adj_qty,
+            "adjustment_cost": adj_cost,
             "unreturned_qty": unret_qty,
             "unreturned_cost": unret_cost,
             "total_loss_value": total_loss_val,
+            "ledger_balance_qty": ledger_bal,
+            "current_stock_qty": cur_stock,
+            "reconciliation_diff_qty": diff_qty,
+            "reconciliation_diff_egp": diff_egp,
         }
         items_report.append(entry)
 
         for k in totals:
             totals[k] = round(totals[k] + entry[k], 2)
 
+    reconciliation = {
+        "ledger_total_qty": totals["ledger_balance_qty"],
+        "stock_total_qty": totals["current_stock_qty"],
+        "diff_qty": totals["reconciliation_diff_qty"],
+        "diff_egp": totals["reconciliation_diff_egp"],
+        "is_matched": abs(totals["reconciliation_diff_qty"]) < 1e-4,
+    }
+
     return {
         "warehouse": dict(wh),
         "items": items_report,
         "totals": totals,
+        "reconciliation": reconciliation,
     }
 
 
@@ -1213,7 +1252,8 @@ def get_loss_summary_report(factory=None, date_from=None, date_to=None) -> dict:
                 COALESCE(SUM(CASE WHEN m.type='LOSS' THEN m.qty ELSE 0 END), 0) AS loss_qty,
                 COALESCE(SUM(CASE WHEN m.type='LOSS' THEN m.cost ELSE 0 END), 0) AS loss_cost,
                 COALESCE(SUM(CASE WHEN m.type='ADJUSTMENT' THEN m.qty ELSE 0 END), 0) AS adjustment_qty,
-                COALESCE(SUM(CASE WHEN m.type='ADJUSTMENT' THEN m.cost ELSE 0 END), 0) AS adjustment_cost
+                COALESCE(SUM(CASE WHEN m.type='ADJUSTMENT' THEN m.cost ELSE 0 END), 0) AS adjustment_cost,
+                COALESCE(AVG(NULLIF(m.unit_cost, 0)), 0) AS avg_mov_unit_cost
             FROM movements m
             JOIN items i ON i.id = m.item_id
             WHERE m.warehouse_id = ? AND m.is_void = 0
@@ -1252,8 +1292,10 @@ def get_loss_summary_report(factory=None, date_from=None, date_to=None) -> dict:
             dam_qty = float(ir["damaged_qty"])
             los_qty = float(ir["loss_qty"])
             adj_qty = float(ir["adjustment_qty"])
+            t_cost = float(ir["transferred_cost"])
+            mov_uc = round(t_cost / t_qty, 4) if t_qty > 0 else float(ir["avg_mov_unit_cost"])
             unret_qty = max(0.0, round(t_qty + adj_qty - ret_qty - con_qty - dam_qty - los_qty, 6))
-            unret_cost = round(unret_qty * float(ir["unit_cost"]), 2)
+            unret_cost = round(unret_qty * mov_uc, 2)
 
             ov["transferred_cost"] = round(ov["transferred_cost"] + float(ir["transferred_cost"]), 2)
             ov["returned_cost"] = round(ov["returned_cost"] + float(ir["returned_cost"]), 2)

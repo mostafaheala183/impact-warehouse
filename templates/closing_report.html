@@ -100,9 +100,11 @@
             <th class="text-center">مستهلك</th>
             <th class="text-center text-danger">رجع تالف</th>
             <th class="text-center" style="color:#8338ec;">مفقود مسجل</th>
+            <th class="text-center text-info">التسويات</th>
             <th class="text-center text-warning">لم يرجع</th>
+            <th class="text-center">الرصيد الحالي</th>
             {% if can_view_prices %}
-            <th class="text-center">سعر الوحدة</th>
+            <th class="text-center">سعر الحركة</th>
             <th class="text-center text-danger">قيمة الفاقد (ج.م)</th>
             {% endif %}
           </tr>
@@ -118,7 +120,9 @@
             <td class="text-center">{{ "{:,.2f}".format(r.consumed_qty) }}</td>
             <td class="text-center text-danger">{{ "{:,.2f}".format(r.damaged_qty) }}</td>
             <td class="text-center" style="color:#8338ec;">{{ "{:,.2f}".format(r.loss_qty) }}</td>
+            <td class="text-center text-info">{{ "{:+,.2f}".format(r.adjustment_qty) }}</td>
             <td class="text-center fw-bold {% if r.unreturned_qty > 0 %}text-danger{% endif %}">{{ "{:,.2f}".format(r.unreturned_qty) }}</td>
+            <td class="text-center fw-semibold">{{ "{:,.2f}".format(r.current_stock_qty) }}</td>
             {% if can_view_prices %}
             <td class="text-center">{{ "{:,.2f}".format(r.unit_cost) }}</td>
             <td class="text-center fw-bold text-danger">{{ "{:,.2f}".format(r.total_loss_value) }}</td>
@@ -126,15 +130,36 @@
           </tr>
           {% else %}
           <tr>
-            <td colspan="11" class="text-center text-muted py-5">لا توجد حركات مسجلة لهذه العمرة بعد.</td>
+            <td colspan="13" class="text-center text-muted py-5">لا توجد حركات مسجلة لهذه العمرة بعد.</td>
           </tr>
           {% endfor %}
         </tbody>
-        {% if report['items'] and can_view_prices %}
+        {% if report['items'] %}
         <tfoot>
+          {% if can_view_prices %}
           <tr class="table-danger fw-bold">
-            <td colspan="10" class="text-center">إجمالي قيمة الفاقد للعمرة بالجنيه المصري</td>
+            <td colspan="12" class="text-center">إجمالي قيمة الفاقد للعمرة بالجنيه المصري (بسعر الحركة وقتها)</td>
             <td class="text-center fs-6 text-danger">{{ "{:,.2f}".format(t.total_loss_value) }} ج.م</td>
+          </tr>
+          {% endif %}
+          {% set rec = report.reconciliation %}
+          <tr class="{% if rec.is_matched %}table-success{% else %}table-warning{% endif %} fw-bold">
+            <td colspan="13" class="text-center py-2">
+              <i class="bi bi-check2-circle me-1"></i>
+              <strong>سطر المطابقة:</strong>
+              مجموع الحركات (الرصيد الدفتري) = <code>{{ "{:,.2f}".format(rec.ledger_total_qty) }}</code>
+              &nbsp;|&nbsp;
+              الرصيد الحالي بالمخزن = <code>{{ "{:,.2f}".format(rec.stock_total_qty) }}</code>
+              &nbsp;|&nbsp;
+              {% if rec.is_matched %}
+                <span class="badge bg-success">✅ مطابق تماماً (الفرق = 0)</span>
+              {% else %}
+                <span class="badge bg-danger">
+                  ⚠️ فرق مطابقة: {{ "{:+,.2f}".format(rec.diff_qty) }} وحدة
+                  {% if can_view_prices %} ({{ "{:+,.2f}".format(rec.diff_egp) }} ج.م){% endif %}
+                </span>
+              {% endif %}
+            </td>
           </tr>
         </tfoot>
         {% endif %}

@@ -343,6 +343,37 @@ class ImpactWMSTestCase(unittest.TestCase):
         r6 = self.client.post("/login", data={"username": "admin", "password": "Strong_admin_2026!", "csrf_token": tok})
         self.assertEqual(r6.status_code, 429)
 
+    # ── 3.5.4 تقرير الإقفال بسعر الحركة وقتها + سطر المطابقة مع الرصيد ──────
+    def test_item4_closing_report_reconciliation_and_movement_price(self):
+        self.db.add_item("PRC-001", "هيلتي تكسير", "قطعة", 1000.0, "TLS", 2, "A-1", "عام")
+        self.db.add_to_main_stock(1, 20, "PO-1", user_id=1)
+        wid = self.db.create_site_warehouse("مصنع قنا", "2026-12-01")
+
+        # تحويل 5 قطع بسعر 1000 وقت الحركة، إرجاع 2 -> متبقي 3 (قيمتها 3000 بسعر الحركة)
+        self.db.transfer(wid, 1, 5, 1000.0, user_id=1, reason="تجهيز")
+        self.db.record_movement(wid, 1, "RETURNED", 2, 1000.0, user_id=1, reason="إرجاع")
+
+        # تغيير سعر الصنف اليوم إلى 9999 ج.م -> لا يجوز أن يتغير تقرير الإقفال التاريخي!
+        self.db.update_item(1, "PRC-001", "هيلتي تكسير", "قطعة", unit_cost=9999.0)
+
+        rep = self.db.get_overhaul_closing_report(wid)
+        self.assertEqual(rep["items"][0]["unit_cost"], 1000.0)
+        self.assertEqual(rep["totals"]["unreturned_cost"], 3000.0)
+        self.assertTrue(rep["reconciliation"]["is_matched"])
+        self.assertEqual(rep["reconciliation"]["diff_qty"], 0.0)
+        self.assertEqual(rep["reconciliation"]["diff_egp"], 0.0)
+
+        # إفساد الرصيد في stock بـ +2 قطعة -> سطر المطابقة يكشف الفرق (+2 وحدة = +2000 ج.م)
+        con = self.db.get_db()
+        con.execute("UPDATE stock SET qty=5 WHERE warehouse_id=? AND item_id=1", (wid,))
+        con.commit()
+        con.close()
+
+        rep2 = self.db.get_overhaul_closing_report(wid)
+        self.assertFalse(rep2["reconciliation"]["is_matched"])
+        self.assertEqual(rep2["reconciliation"]["diff_qty"], 2.0)
+        self.assertEqual(rep2["reconciliation"]["diff_egp"], 2000.0)
+
 
 if __name__ == "__main__":
     unittest.main()
