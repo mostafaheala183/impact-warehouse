@@ -254,6 +254,26 @@ def init_db():
         if existing and check_password_hash(existing["password_hash"], raw_pw):
             cur.execute("UPDATE users SET must_change_password=1 WHERE id=?", (existing["id"],))
 
+    # تعبئة لمرة واحدة لعمود receive_doc_no للفواتير المستلمة قبل إضافة العمود
+    legacy_received = cur.execute("""
+        SELECT id, supplier_invoice_no, warehouse_id
+        FROM purchase_invoices
+        WHERE status = 'received' AND (receive_doc_no IS NULL OR TRIM(receive_doc_no) = '')
+    """).fetchall()
+    for inv in legacy_received:
+        matched = cur.execute("""
+            SELECT doc_no FROM movements
+            WHERE warehouse_id = ? AND type = 'RECEIVED' AND is_void = 0
+              AND ref_no = ? AND doc_no != ''
+            ORDER BY CASE WHEN doc_no LIKE 'PINV-%' THEN 0 ELSE 1 END, id DESC
+            LIMIT 1
+        """, (inv["warehouse_id"], inv["supplier_invoice_no"])).fetchone()
+        if matched:
+            cur.execute(
+                "UPDATE purchase_invoices SET receive_doc_no=? WHERE id=?",
+                (matched["doc_no"], inv["id"])
+            )
+
     con.commit()
     con.close()
 

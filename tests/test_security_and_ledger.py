@@ -1243,6 +1243,33 @@ class ImpactWMSTestCase(unittest.TestCase):
         self.assertEqual(con.execute("SELECT qty FROM stock WHERE warehouse_id=1 AND item_id=1").fetchone()[0], 0.0)
         con.close()
 
+    # ── دفعة صغيرة (2): backfill لمرة واحدة لـ receive_doc_no في init_db للفواتير القديمة ──
+    def test_smallfix_item2_backfill_legacy_receive_doc_no_in_init_db(self):
+        self.db.add_item("LGR-001", "صاروخ فاتورة قديمة", "قطعة", 400.0, "TLS", 2, "A-1", "عام")
+        sup_id = self.db.add_supplier("SUP-LGR", "مورد قديم")
+        wa = self.db.create_site_warehouse("موقع قديم", "2026-12-01")
+
+        pid = self.db.create_purchase_invoice("OLD-INV-9", sup_id, wa, "2026-12-01", [{"item_id": 1, "qty": 6, "unit_cost": 400.0}], created_by=1)
+        rec = self.db.receive_purchase_invoice(pid, user_id=1)
+        orig_doc_no = rec["doc_no"]
+        mov_id = rec["movement_ids"][0]
+
+        # محاكاة قاعدة قديمة: الفاتورة received لكن receive_doc_no فاضي
+        con = self.db.get_db()
+        con.execute("UPDATE purchase_invoices SET receive_doc_no='' WHERE id=?", (pid,))
+        con.commit()
+        con.close()
+
+        # تشغيل init_db يملأ receive_doc_no تلقائياً من حركة RECEIVED المطابقة
+        self.db.init_db()
+        inv_after = self.db.get_purchase_invoice(pid)
+        self.assertEqual(inv_after["receive_doc_no"], orig_doc_no)
+
+        # الآن الحركة محمية من void المباشر، وإلغاء الاستلام يشتغل عليها بشكل سليم
+        self.assertFalse(self.db.void_movement(mov_id, "محاولة مباشر", user_id=1)["ok"])
+        self.assertTrue(self.db.cancel_purchase_invoice_receipt(pid, "إلغاء فاتورة قديمة", user_id=1)["ok"])
+        self.assertEqual(self.db.get_purchase_invoice(pid)["status"], "draft")
+
 
 if __name__ == "__main__":
     unittest.main()
