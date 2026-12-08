@@ -57,44 +57,24 @@ def run_startup_security_checks():
 if os.environ.get("IMPACT_SKIP_BOOT_CHECKS") != "1":
     run_startup_security_checks()
 
-# حماية Rate Limiting على /login: 5 محاولات فاشلة ثم قفل 15 دقيقة
-LOGIN_MAX_ATTEMPTS = 5
-LOGIN_LOCKOUT_SECONDS = 15 * 60
-_login_attempts = {}  # key -> {"count": int, "locked_until": float}
 
-
-def _rate_limit_keys(remote_addr, username):
-    ip = remote_addr or "unknown"
-    keys = [f"ip:{ip}"]
-    if username:
-        keys.append(f"user:{ip}:{username.lower()}")
-    return keys
-
-
-def _is_login_locked(remote_addr, username):
-    now = time.time()
-    for k in _rate_limit_keys(remote_addr, username):
-        rec = _login_attempts.get(k)
-        if rec and rec.get("locked_until", 0) > now:
-            return int(rec["locked_until"] - now)
-    return 0
-
-
-def _record_login_failure(remote_addr, username):
-    now = time.time()
-    for k in _rate_limit_keys(remote_addr, username):
-        rec = _login_attempts.get(k, {"count": 0, "locked_until": 0})
-        if rec.get("locked_until", 0) <= now and rec["count"] >= LOGIN_MAX_ATTEMPTS:
-            rec = {"count": 0, "locked_until": 0}
-        rec["count"] += 1
-        if rec["count"] >= LOGIN_MAX_ATTEMPTS:
-            rec["locked_until"] = now + LOGIN_LOCKOUT_SECONDS
-        _login_attempts[k] = rec
-
-
-def _clear_login_failures(remote_addr, username):
-    for k in _rate_limit_keys(remote_addr, username):
-        _login_attempts.pop(k, None)
+def get_client_ip():
+    """
+    استخراج IP العميل الحقيقي:
+    يقرأ X-Forwarded-For / X-Real-IP فقط إذا كان الطلب قادماً من بروكسي موثوق (TRUSTED_PROXIES)،
+    وإلا يستخدم request.remote_addr مباشرة لمنع التزوير.
+    """
+    remote = (request.remote_addr or "unknown").strip()
+    trusted_raw = os.environ.get("TRUSTED_PROXIES", "127.0.0.1,::1")
+    trusted = {p.strip() for p in trusted_raw.split(",") if p.strip()}
+    if remote in trusted:
+        xff = (request.headers.get("X-Forwarded-For") or "").strip()
+        if xff:
+            return xff.split(",")[0].strip()
+        xri = (request.headers.get("X-Real-IP") or "").strip()
+        if xri:
+            return xri
+    return remote
 
 PRICE_VIEW_ROLES = ("admin", "manager", "accounts")
 PRICE_EDIT_ROLES = ("admin", "accounts")
@@ -267,9 +247,9 @@ def login():
     if request.method == "POST":
         username = request.form.get("username", "").strip()
         password = request.form.get("password", "")
-        remote_ip = request.remote_addr or "unknown"
+        client_ip = get_client_ip()
 
-        remaining = _is_login_locked(remote_ip, username)
+        remaining = db.check_login_lockout(client_ip, username)
         if remaining > 0:
             mins = max(1, (remaining + 59) // 60)
             flash(f"⛔ تم قفل تسجيل الدخول مؤقتاً بعد 5 محاولات فاشلة. يرجى المحاولة بعد {mins} دقيقة.", "danger")
@@ -277,7 +257,7 @@ def login():
 
         user = db.authenticate_user(username, password)
         if user:
-            _clear_login_failures(remote_ip, username)
+            db.clear_login_failures(client_ip, username)
             # تجديد الجلسة ومنع session fixation مع الحفاظ على CSRF token جديد
             session.clear()
             session["_csrf_token"] = secrets.token_hex(32)
@@ -300,8 +280,7 @@ def login():
                 return redirect(url_for("storekeeper_dashboard"))
             return redirect(url_for("index"))
         else:
-            _record_login_failure(remote_ip, username)
-            remaining = _is_login_locked(remote_ip, username)
+            remaining = db.record_login_failure(client_ip, username)
             if remaining > 0:
                 flash("⛔ تم تجاوز الحد الأقصى (5 محاولات فاشلة). تم قفل تسجيل الدخول لمدة 15 دقيقة.", "danger")
                 return render_template("login.html"), 429

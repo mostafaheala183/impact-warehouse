@@ -24,7 +24,6 @@ class ImpactWMSTestCase(unittest.TestCase):
 
         self.db = db
         self.app_mod = app_mod
-        self.app_mod._login_attempts.clear()
         self.app = app_mod.app
         self.app.config["TESTING"] = True
         self.db.init_db()
@@ -559,6 +558,37 @@ class ImpactWMSTestCase(unittest.TestCase):
         self.assertEqual(self.client.post("/items/receive", data={
             "csrf_token": tok_all, "item_id": 1, "qty": 5, "reason": "محاولة"
         }).status_code, 403)
+
+    # ── 3.5ب.4 قفل الدخول في الداتابيز: قفل مستخدم لا يقفل مستخدم آخر + بروكسي موثوق ──
+    def test_item35b_4_db_rate_limit_username_isolation_and_proxy(self):
+        self.db.update_user_password(1, "StrongAdmin#2026", must_change_password=0)
+        self.db.update_user_password(2, "StrongManager#2026", must_change_password=0)
+
+        r_page = self.client.get("/login")
+        tok = re.search(r'name="csrf_token" value="([^"]+)"', r_page.data.decode("utf-8")).group(1)
+
+        # 5 محاولات خاطئة لـ admin من نفس الـ IP (عبر بروكسي موثوق 127.0.0.1 -> X-Forwarded-For=10.20.30.40)
+        headers = {"X-Forwarded-For": "10.20.30.40"}
+        for _ in range(4):
+            r = self.client.post("/login", data={"username": "admin", "password": "bad", "csrf_token": tok}, headers=headers)
+            self.assertEqual(r.status_code, 200)
+        r5 = self.client.post("/login", data={"username": "admin", "password": "bad", "csrf_token": tok}, headers=headers)
+        self.assertEqual(r5.status_code, 429)
+
+        # التأكد أن العداد مخزن في SQLite تحت المفتاح الحقيقي للـ IP من البروكسي الموثوق
+        con = self.db.get_db()
+        row = con.execute("SELECT fail_count FROM login_attempts WHERE attempt_key='user:10.20.30.40:admin'").fetchone()
+        con.close()
+        self.assertIsNotNone(row)
+        self.assertEqual(row["fail_count"], 5)
+
+        # مستخدم ثاني (manager) من نفس المكتب/IP يشتغل عادي تماماً!
+        r_mgr = self.client.post("/login", data={"username": "manager", "password": "StrongManager#2026", "csrf_token": tok}, headers=headers)
+        self.assertEqual(r_mgr.status_code, 302)
+
+        # طلب من remote_addr غير موثوق يتجاهل X-Forwarded-For المزور
+        with self.app.test_request_context("/login", environ_base={"REMOTE_ADDR": "8.8.8.8"}, headers={"X-Forwarded-For": "1.1.1.1"}):
+            self.assertEqual(self.app_mod.get_client_ip(), "8.8.8.8")
 
 
 if __name__ == "__main__":

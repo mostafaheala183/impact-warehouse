@@ -6,6 +6,7 @@ Ledger-first architecture: movements is the single source of truth; stock is a r
 
 import os
 import sqlite3
+import time
 import uuid
 from datetime import datetime, timezone, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -141,6 +142,13 @@ def init_db():
             FOREIGN KEY (user_id) REFERENCES users(id)
         );
 
+        CREATE TABLE IF NOT EXISTS login_attempts (
+            attempt_key  TEXT PRIMARY KEY,
+            fail_count   INTEGER NOT NULL DEFAULT 0,
+            locked_until REAL    NOT NULL DEFAULT 0,
+            updated_at   TEXT    NOT NULL
+        );
+
         CREATE INDEX IF NOT EXISTS idx_movements_wh_item_date ON movements (warehouse_id, item_id, date);
         CREATE INDEX IF NOT EXISTS idx_movements_doc_no ON movements (doc_no);
     """)
@@ -232,6 +240,88 @@ def assert_no_default_passwords():
             f"مع must_change_password=0: {users_list}. "
             f"استخدم `python set_password.py <username>` لتغيير كلمة المرور أولاً."
         )
+
+
+# ─── قفل الدخول المخزن في الداتابيز (مشترك بين كل workers) ───────────────────
+
+LOGIN_USER_MAX_ATTEMPTS = 5
+LOGIN_IP_MAX_ATTEMPTS = 25
+LOGIN_LOCKOUT_SECONDS = 15 * 60
+
+
+def _login_keys(ip: str, username: str):
+    clean_ip = (ip or "unknown").strip()
+    clean_user = (username or "").strip().lower()
+    keys = []
+    if clean_user:
+        keys.append((f"user:{clean_ip}:{clean_user}", LOGIN_USER_MAX_ATTEMPTS))
+    keys.append((f"ip:{clean_ip}", LOGIN_IP_MAX_ATTEMPTS))
+    return keys
+
+
+def check_login_lockout(ip: str, username: str) -> int:
+    """إرجاع عدد الثواني المتبقية للقفل (0 إذا لم يكن مقفولاً)"""
+    now = time.time()
+    con = get_db()
+    remaining = 0
+    for key, _ in _login_keys(ip, username):
+        row = con.execute("SELECT locked_until FROM login_attempts WHERE attempt_key=?", (key,)).fetchone()
+        if row and row["locked_until"] > now:
+            remaining = max(remaining, int(row["locked_until"] - now))
+    con.close()
+    return remaining
+
+
+def record_login_failure(ip: str, username: str) -> int:
+    """تسجيل محاولة دخول فاشلة في SQLite لكل من (username+IP) بحد 5 وللـ IP بحد أعلى 25"""
+    now = time.time()
+    now_iso = cairo_now_iso()
+    con = get_db()
+    cur = con.cursor()
+    remaining = 0
+    for key, max_attempts in _login_keys(ip, username):
+        row = cur.execute("SELECT fail_count, locked_until FROM login_attempts WHERE attempt_key=?", (key,)).fetchone()
+        if row:
+            count = row["fail_count"]
+            locked_until = row["locked_until"]
+            if locked_until <= now and count >= max_attempts:
+                count = 0
+                locked_until = 0.0
+        else:
+            count = 0
+            locked_until = 0.0
+
+        count += 1
+        if count >= max_attempts:
+            locked_until = now + LOGIN_LOCKOUT_SECONDS
+            remaining = max(remaining, int(locked_until - now))
+
+        cur.execute(
+            """
+            INSERT INTO login_attempts (attempt_key, fail_count, locked_until, updated_at)
+            VALUES (?,?,?,?)
+            ON CONFLICT(attempt_key) DO UPDATE SET
+                fail_count=excluded.fail_count,
+                locked_until=excluded.locked_until,
+                updated_at=excluded.updated_at
+            """,
+            (key, count, locked_until, now_iso)
+        )
+    con.commit()
+    con.close()
+    return remaining
+
+
+def clear_login_failures(ip: str, username: str):
+    """مسح عداد الفشل للمستخدم+IP بعد نجاح تسجيل الدخول"""
+    clean_ip = (ip or "unknown").strip()
+    clean_user = (username or "").strip().lower()
+    if not clean_user:
+        return
+    con = get_db()
+    con.execute("DELETE FROM login_attempts WHERE attempt_key=?", (f"user:{clean_ip}:{clean_user}",))
+    con.commit()
+    con.close()
 
 
 def authenticate_user(username, password):
