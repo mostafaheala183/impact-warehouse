@@ -15,4 +15,5 @@ cloudflared.exe
 *.db-wal
 *.db-shm
 *.zip
+backups/
 

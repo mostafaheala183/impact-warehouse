@@ -47,6 +47,20 @@ python set_password.py admin "YourNewStrongPassword!"
    python rebuild_stock.py
    ```
 
+## Daily Automated Backup (SQLite `.backup` API)
+
+Run manually at any time (creates a safe online backup in `backups/` and retains the last 14 copies):
+
+```bash
+python backup.py
+```
+
+To run daily at 02:00 AM via `cron` (Linux / PythonAnywhere Scheduled Tasks):
+
+```cron
+0 2 * * * cd /path/to/impact_sestym && /usr/bin/python3 backup.py >> /path/to/impact_sestym/backups/cron.log 2>&1
+```
+
 ## Running Tests
 
 Tests use an isolated temporary SQLite database automatically and require no `.env` file. Run from the project root:

@@ -1027,6 +1027,32 @@ class ImpactWMSTestCase(unittest.TestCase):
             self.assertIsNone(con.execute("SELECT 1 FROM login_attempts WHERE attempt_key=?", (k,)).fetchone())
         con.close()
 
+    # ── المرحلة 4 (8): سكربت backup.py بـ sqlite3 .backup والاحتفاظ بآخر 14 نسخة ──
+    def test_phase4_item8_sqlite_backup_and_retention(self):
+        import shutil
+        import sqlite3
+        import backup
+
+        self.db.add_item("BK-001", "صاروخ نسخة احتياطية", "قطعة", 750.0, "TLS", 2, "A-1", "عام")
+        tmp_dir = tempfile.mkdtemp(prefix="impact_bk_")
+        try:
+            last_res = None
+            for _ in range(16):
+                last_res = backup.create_backup(db_path=self.tmp_db.name, backup_dir=tmp_dir, keep=14)
+
+            files = [f for f in os.listdir(tmp_dir) if f.endswith(".db")]
+            self.assertEqual(len(files), 14)
+            self.assertEqual(last_res["kept_count"], 14)
+
+            # التأكد أن النسخة الاحتياطية تفتح بـ sqlite3 ويُقرأ منها جدول items
+            bcon = sqlite3.connect(last_res["backup_path"])
+            row = bcon.execute("SELECT code, name FROM items WHERE code='BK-001'").fetchone()
+            bcon.close()
+            self.assertIsNotNone(row)
+            self.assertEqual(row[0], "BK-001")
+        finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+
 
 if __name__ == "__main__":
     unittest.main()
