@@ -1084,6 +1084,66 @@ def movement_log():
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
+# الموردين (المرحلة 4) — admin / manager / accounts فقط، بدون حذف نهائي
+# ═══════════════════════════════════════════════════════════════════════════════
+
+@app.route("/suppliers")
+@login_required(roles=["admin", "manager", "accounts"])
+def suppliers_page():
+    suppliers = db.get_suppliers(only_active=False)
+    return render_template("suppliers.html", suppliers=suppliers)
+
+
+@app.route("/suppliers/add", methods=["POST"])
+@login_required(roles=["admin", "manager", "accounts"])
+def suppliers_add():
+    try:
+        db.add_supplier(
+            request.form.get("code", ""),
+            request.form.get("name", ""),
+            request.form.get("phone", ""),
+            request.form.get("email", ""),
+            request.form.get("address", ""),
+            request.form.get("notes", ""),
+        )
+        flash("✅ تم إضافة المورد بنجاح.", "success")
+    except Exception as e:
+        flash(f"❌ خطأ أثناء إضافة المورد: {e}", "danger")
+    return redirect(url_for("suppliers_page"))
+
+
+@app.route("/suppliers/edit", methods=["POST"])
+@login_required(roles=["admin", "manager", "accounts"])
+def suppliers_edit():
+    try:
+        db.update_supplier(
+            int(request.form.get("supplier_id")),
+            request.form.get("code", ""),
+            request.form.get("name", ""),
+            request.form.get("phone", ""),
+            request.form.get("email", ""),
+            request.form.get("address", ""),
+            request.form.get("notes", ""),
+        )
+        flash("✅ تم تحديث بيانات المورد بنجاح.", "success")
+    except Exception as e:
+        flash(f"❌ خطأ أثناء تعديل المورد: {e}", "danger")
+    return redirect(url_for("suppliers_page"))
+
+
+@app.route("/suppliers/toggle/<int:sid>", methods=["POST"])
+@login_required(roles=["admin", "manager", "accounts"])
+def suppliers_toggle(sid):
+    sup = db.get_supplier(sid)
+    if not sup:
+        abort(404, description="المورد غير موجود.")
+    new_active = not bool(sup["active"])
+    db.set_supplier_active(sid, new_active)
+    flash("✅ تم تفعيل المورد." if new_active else "🗂️ تم تعطيل المورد مع الاحتفاظ بسجله.", "info")
+    return redirect(url_for("suppliers_page"))
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
 # BACKUP & HEALTH CHECK
 # ═══════════════════════════════════════════════════════════════════════════════
 

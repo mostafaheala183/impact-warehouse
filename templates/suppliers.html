@@ -1,0 +1,173 @@
+{% extends "base.html" %}
+{% block title %}إدارة الموردين – IMPACT WMS{% endblock %}
+{% block page_title %}<i class="bi bi-truck me-2"></i>إدارة الموردين{% endblock %}
+
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-4">
+  <div class="text-muted small">إدارة بيانات الموردين (إضافة، تعديل، تعطيل بدون حذف نهائي)</div>
+  <button class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#addSupplierModal">
+    <i class="bi bi-plus-lg me-1"></i>إضافة مورد جديد
+  </button>
+</div>
+
+<div class="card border-0 shadow-sm">
+  <div class="section-header">
+    <i class="bi bi-building-fill-check accent"></i>
+    <strong>قائمة الموردين المسجلين</strong>
+    <span class="badge bg-warning text-dark ms-auto">{{ suppliers|length }} مورد</span>
+  </div>
+  <div class="card-body p-0">
+    <div class="table-responsive">
+      <table class="table table-hover align-middle mb-0">
+        <thead>
+          <tr>
+            <th>الكود</th>
+            <th>اسم المورد</th>
+            <th>التليفون</th>
+            <th>الإيميل</th>
+            <th>العنوان</th>
+            <th>ملاحظات</th>
+            <th class="text-center">الحالة</th>
+            <th class="text-center">إجراءات</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for s in suppliers %}
+          <tr class="{% if not s.active %}table-secondary opacity-75{% endif %}">
+            <td><code class="text-primary fw-bold">{{ s.code }}</code></td>
+            <td class="fw-bold">{{ s.name }}</td>
+            <td>{{ s.phone or '—' }}</td>
+            <td class="small">{{ s.email or '—' }}</td>
+            <td class="small">{{ s.address or '—' }}</td>
+            <td class="small text-muted">{{ s.notes or '—' }}</td>
+            <td class="text-center">
+              {% if s.active %}
+                <span class="badge bg-success">نشط</span>
+              {% else %}
+                <span class="badge bg-secondary">معطّل</span>
+              {% endif %}
+            </td>
+            <td class="text-center text-nowrap">
+              <button class="btn btn-sm btn-outline-primary py-0 px-2"
+                      data-bs-toggle="modal" data-bs-target="#editSupplierModal"
+                      onclick="openEditSup({{ s.id }}, '{{ s.code }}', '{{ s.name }}', '{{ s.phone }}', '{{ s.email }}', '{{ s.address }}', '{{ s.notes }}')">
+                <i class="bi bi-pencil-square"></i> تعديل
+              </button>
+              <form method="POST" action="{{ url_for('suppliers_toggle', sid=s.id) }}" class="d-inline">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
+                <button type="submit" class="btn btn-sm {% if s.active %}btn-outline-danger{% else %}btn-outline-success{% endif %} py-0 px-2">
+                  {% if s.active %}<i class="bi bi-pause-circle"></i> تعطيل{% else %}<i class="bi bi-play-circle"></i> تفعيل{% endif %}
+                </button>
+              </form>
+            </td>
+          </tr>
+          {% else %}
+          <tr>
+            <td colspan="8" class="text-center text-muted py-5">لا يوجد موردون مسجلون بعد.</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<!-- مودال إضافة مورد -->
+<div class="modal fade" id="addSupplierModal" tabindex="-1">
+  <div class="modal-dialog">
+    <form method="POST" action="{{ url_for('suppliers_add') }}" class="modal-content">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
+      <div class="modal-header">
+        <h5 class="modal-title"><i class="bi bi-plus-circle me-2"></i>إضافة مورد جديد</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body row g-3">
+        <div class="col-md-4">
+          <label class="form-label fw-bold">كود المورد *</label>
+          <input type="text" name="code" class="form-control" placeholder="SUP-001" required/>
+        </div>
+        <div class="col-md-8">
+          <label class="form-label fw-bold">اسم المورد *</label>
+          <input type="text" name="name" class="form-control" required/>
+        </div>
+        <div class="col-md-6">
+          <label class="form-label fw-bold">التليفون</label>
+          <input type="text" name="phone" class="form-control"/>
+        </div>
+        <div class="col-md-6">
+          <label class="form-label fw-bold">الإيميل</label>
+          <input type="email" name="email" class="form-control"/>
+        </div>
+        <div class="col-12">
+          <label class="form-label fw-bold">العنوان</label>
+          <input type="text" name="address" class="form-control"/>
+        </div>
+        <div class="col-12">
+          <label class="form-label fw-bold">ملاحظات</label>
+          <textarea name="notes" class="form-control" rows="2"></textarea>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">إلغاء</button>
+        <button type="submit" class="btn btn-primary">حفظ المورد</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- مودال تعديل مورد -->
+<div class="modal fade" id="editSupplierModal" tabindex="-1">
+  <div class="modal-dialog">
+    <form method="POST" action="{{ url_for('suppliers_edit') }}" class="modal-content">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
+      <input type="hidden" name="supplier_id" id="editSupId"/>
+      <div class="modal-header">
+        <h5 class="modal-title"><i class="bi bi-pencil-square me-2"></i>تعديل بيانات المورد</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body row g-3">
+        <div class="col-md-4">
+          <label class="form-label fw-bold">كود المورد *</label>
+          <input type="text" name="code" id="editSupCode" class="form-control" required/>
+        </div>
+        <div class="col-md-8">
+          <label class="form-label fw-bold">اسم المورد *</label>
+          <input type="text" name="name" id="editSupName" class="form-control" required/>
+        </div>
+        <div class="col-md-6">
+          <label class="form-label fw-bold">التليفون</label>
+          <input type="text" name="phone" id="editSupPhone" class="form-control"/>
+        </div>
+        <div class="col-md-6">
+          <label class="form-label fw-bold">الإيميل</label>
+          <input type="email" name="email" id="editSupEmail" class="form-control"/>
+        </div>
+        <div class="col-12">
+          <label class="form-label fw-bold">العنوان</label>
+          <input type="text" name="address" id="editSupAddress" class="form-control"/>
+        </div>
+        <div class="col-12">
+          <label class="form-label fw-bold">ملاحظات</label>
+          <textarea name="notes" id="editSupNotes" class="form-control" rows="2"></textarea>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">إلغاء</button>
+        <button type="submit" class="btn btn-primary">حفظ التعديلات</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<script>
+function openEditSup(id, code, name, phone, email, address, notes) {
+  document.getElementById('editSupId').value = id;
+  document.getElementById('editSupCode').value = code;
+  document.getElementById('editSupName').value = name;
+  document.getElementById('editSupPhone').value = phone || '';
+  document.getElementById('editSupEmail').value = email || '';
+  document.getElementById('editSupAddress').value = address || '';
+  document.getElementById('editSupNotes').value = notes || '';
+}
+</script>
+{% endblock %}

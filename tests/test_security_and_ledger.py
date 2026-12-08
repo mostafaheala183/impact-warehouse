@@ -843,6 +843,37 @@ class ImpactWMSTestCase(unittest.TestCase):
         self.assertIn("رصيد افتتاحي", loss_html)
         self.assertIn("المستودع / العمرة", loss_html)
 
+    # ── المرحلة 4 (4): جدول الموردين وشاشة /suppliers وصلاحياتها ────────────
+    def test_phase4_item4_suppliers_crud_and_roles(self):
+        # storekeeper ممنوع من /suppliers
+        self._login_as("storekeeper", username="keeper", user_id=4)
+        self.assertEqual(self.client.get("/suppliers").status_code, 302)
+
+        # accounts مسموح له بالإضافة والتعديل والتعطيل (بدون حذف نهائي)
+        tok = self._login_as("accounts", username="accounts", user_id=3)
+        self.assertEqual(self.client.get("/suppliers").status_code, 200)
+        r_add = self.client.post("/suppliers/add", data={
+            "csrf_token": tok, "code": "SUP-01", "name": "شركة النيل للعِدد",
+            "phone": "01000000001", "email": "sales@nile.eg", "address": "القاهرة", "notes": "مورد رئيسي"
+        })
+        self.assertEqual(r_add.status_code, 302)
+        sups = self.db.get_suppliers()
+        self.assertEqual(len(sups), 1)
+        sid = sups[0]["id"]
+        self.assertEqual(sups[0]["active"], 1)
+
+        # تعديل
+        self.client.post("/suppliers/edit", data={
+            "csrf_token": tok, "supplier_id": sid, "code": "SUP-01",
+            "name": "شركة النيل المعدلة", "phone": "01099999999", "email": "", "address": "", "notes": ""
+        })
+        self.assertEqual(self.db.get_supplier(sid)["name"], "شركة النيل المعدلة")
+
+        # تعطيل بدون حذف نهائي
+        self.client.post(f"/suppliers/toggle/{sid}", data={"csrf_token": tok})
+        self.assertEqual(self.db.get_supplier(sid)["active"], 0)
+        self.assertEqual(len(self.db.get_suppliers(only_active=False)), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

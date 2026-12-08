@@ -151,6 +151,18 @@ def init_db():
             updated_at   TEXT    NOT NULL
         );
 
+        CREATE TABLE IF NOT EXISTS suppliers (
+            id         INTEGER PRIMARY KEY AUTOINCREMENT,
+            code       TEXT UNIQUE NOT NULL,
+            name       TEXT NOT NULL,
+            phone      TEXT NOT NULL DEFAULT '',
+            email      TEXT NOT NULL DEFAULT '',
+            address    TEXT NOT NULL DEFAULT '',
+            notes      TEXT NOT NULL DEFAULT '',
+            active     INTEGER NOT NULL DEFAULT 1,
+            created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+
         CREATE INDEX IF NOT EXISTS idx_movements_wh_item_date ON movements (warehouse_id, item_id, date);
         CREATE INDEX IF NOT EXISTS idx_movements_doc_no ON movements (doc_no);
     """)
@@ -1692,3 +1704,63 @@ def get_loss_summary_report(factory=None, date_from=None, date_to=None) -> dict:
         "grand_totals": grand_totals,
         "all_factories": all_factories,
     }
+
+
+# ─── الموردين (المرحلة 4) ───────────────────────────────────────────────────
+
+def add_supplier(code, name, phone="", email="", address="", notes=""):
+    code_c = (code or "").strip().upper()
+    name_c = (name or "").strip()
+    if not code_c or not name_c:
+        raise ValueError("كود المورد واسمه حقول إجبارية.")
+    con = get_db()
+    cur = con.cursor()
+    cur.execute(
+        "INSERT INTO suppliers (code, name, phone, email, address, notes, active, created_at) VALUES (?,?,?,?,?,?,1,?)",
+        (code_c, name_c, (phone or "").strip(), (email or "").strip(),
+         (address or "").strip(), (notes or "").strip(), cairo_now_iso())
+    )
+    sid = cur.lastrowid
+    con.commit()
+    con.close()
+    return sid
+
+
+def get_suppliers(only_active=False):
+    con = get_db()
+    if only_active:
+        rows = con.execute("SELECT * FROM suppliers WHERE active=1 ORDER BY name").fetchall()
+    else:
+        rows = con.execute("SELECT * FROM suppliers ORDER BY active DESC, name").fetchall()
+    con.close()
+    return [dict(r) for r in rows]
+
+
+def get_supplier(sid):
+    con = get_db()
+    row = con.execute("SELECT * FROM suppliers WHERE id=?", (sid,)).fetchone()
+    con.close()
+    return dict(row) if row else None
+
+
+def update_supplier(sid, code, name, phone="", email="", address="", notes=""):
+    code_c = (code or "").strip().upper()
+    name_c = (name or "").strip()
+    if not code_c or not name_c:
+        raise ValueError("كود المورد واسمه حقول إجبارية.")
+    con = get_db()
+    con.execute(
+        "UPDATE suppliers SET code=?, name=?, phone=?, email=?, address=?, notes=? WHERE id=?",
+        (code_c, name_c, (phone or "").strip(), (email or "").strip(),
+         (address or "").strip(), (notes or "").strip(), sid)
+    )
+    con.commit()
+    con.close()
+
+
+def set_supplier_active(sid, active: bool):
+    """تعطيل أو تفعيل المورد بدون حذف نهائي"""
+    con = get_db()
+    con.execute("UPDATE suppliers SET active=? WHERE id=?", (1 if active else 0, sid))
+    con.commit()
+    con.close()
