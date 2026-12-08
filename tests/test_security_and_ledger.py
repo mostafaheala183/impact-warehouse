@@ -479,6 +479,42 @@ class ImpactWMSTestCase(unittest.TestCase):
         self.assertTrue(self.db.transfer(wid, 1, 2, 65.0, user_id=1, reason="تجهيز موقع")["ok"])
         self.assertFalse(self.db.record_movement(wid, 1, "CONSUMED", 1, 65.0, user_id=1, reason="")["ok"])
 
+    # ── 3.5ب.2 حارس rebuild_stock ضد السطور القديمة غير المربوطة ────────────
+    def test_item35b_2_rebuild_stock_guard_on_unlinked_legacy(self):
+        import migrate_legacy_ledger as mig
+
+        self.db.add_item("UNL-001", "صاروخ", "قطعة", 500.0, "TLS", 2, "A-1", "عام")
+        wid = self.db.create_site_warehouse("مصنع قديم 2", "2026-01-01")
+
+        con = self.db.get_db()
+        con.execute(
+            "INSERT INTO movements (warehouse_id, item_id, type, direction, doc_no, qty, cost, unit_cost, date, note) "
+            "VALUES (?, 1, 'TRANSFERRED', 'IN', '', 15, 7500, 500, '2026-01-02T10:00:00+02:00', 'تحويل قديم')",
+            (wid,)
+        )
+        con.commit()
+        con.close()
+
+        # يجب أن يرفض rebuild_stock ويعرض العدد = 1
+        unlinked = self.db.count_unlinked_legacy_movements()
+        self.assertEqual(unlinked["total"], 1)
+        with self.assertRaises(RuntimeError) as ctx:
+            self.db.rebuild_stock()
+        self.assertIn("migrate_legacy_ledger.py", str(ctx.exception))
+
+        # شاشة الأدمن تعرض عدد السطور غير المربوطة وتوقف الزرار
+        tok = self._login_as("admin", username="admin", user_id=1)
+        r_admin = self.client.get("/admin")
+        self.assertEqual(r_admin.status_code, 200)
+        self.assertIn("حركات غير مربوطة: 1", r_admin.data.decode("utf-8"))
+
+        # بعد تشغيل migrate_legacy_ledger يصبح العدد 0 ويعمل rebuild_stock ويطبع قبل وبعد
+        mig.migrate_legacy_ledger(create_backup=False)
+        self.assertEqual(self.db.count_unlinked_legacy_movements()["total"], 0)
+        rebuilt = self.db.rebuild_stock()
+        self.assertIn("before", rebuilt)
+        self.assertIn("after", rebuilt)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -590,11 +590,72 @@ def get_warehouse_stock_totals(con=None):
     return [dict(r) for r in rows]
 
 
-def rebuild_stock(con=None):
-    """إعادة بناء جدول stock بالكامل من جدول movements غير الملغاة مع تسجيل الأرصدة قبل وبعد"""
+def count_unlinked_legacy_movements(con=None):
+    """عدّ سطور TRANSFERRED و RETURNED القديمة غير المربوطة بسطر مقابل على المستودع الرئيسي"""
     own_con = con is None
     if own_con:
         con = get_db()
+    unlinked_transfers = con.execute("""
+        SELECT COUNT(*) FROM movements m
+        WHERE m.type = 'TRANSFERRED'
+          AND m.warehouse_id != 1
+          AND m.is_void = 0
+          AND m.is_backfill = 0
+          AND (
+              m.doc_no IS NULL OR TRIM(m.doc_no) = ''
+              OR NOT EXISTS (
+                  SELECT 1 FROM movements p
+                  WHERE p.warehouse_id = 1
+                    AND p.type = 'TRANSFER_OUT'
+                    AND p.doc_no = m.doc_no
+                    AND p.is_void = 0
+              )
+          )
+    """).fetchone()[0]
+
+    unlinked_returns = con.execute("""
+        SELECT COUNT(*) FROM movements m
+        WHERE m.type = 'RETURNED'
+          AND m.warehouse_id != 1
+          AND m.is_void = 0
+          AND m.is_backfill = 0
+          AND (
+              m.doc_no IS NULL OR TRIM(m.doc_no) = ''
+              OR NOT EXISTS (
+                  SELECT 1 FROM movements p
+                  WHERE p.warehouse_id = 1
+                    AND p.type = 'RETURN_IN'
+                    AND p.doc_no = m.doc_no
+                    AND p.is_void = 0
+              )
+          )
+    """).fetchone()[0]
+
+    if own_con:
+        con.close()
+    return {
+        "unlinked_transfers": int(unlinked_transfers),
+        "unlinked_returns": int(unlinked_returns),
+        "total": int(unlinked_transfers + unlinked_returns),
+    }
+
+
+def rebuild_stock(con=None):
+    """إعادة بناء جدول stock بالكامل من جدول movements غير الملغاة مع منع التشغيل قبل migrate_legacy_ledger"""
+    own_con = con is None
+    if own_con:
+        con = get_db()
+
+    unlinked = count_unlinked_legacy_movements(con)
+    if unlinked["total"] > 0:
+        if own_con:
+            con.close()
+        raise RuntimeError(
+            f"لا يمكن تشغيل rebuild_stock! يوجد {unlinked['total']} حركة قديمة غير مربوطة "
+            f"(تحويلات: {unlinked['unlinked_transfers']}، مرتجعات: {unlinked['unlinked_returns']}). "
+            f"يرجى تشغيل `python migrate_legacy_ledger.py` أولاً."
+        )
+
     cur = con.cursor()
     before = get_warehouse_stock_totals(con)
 

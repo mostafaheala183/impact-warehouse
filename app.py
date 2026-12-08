@@ -316,13 +316,15 @@ def admin_dashboard():
     items = db.get_items()
     alerts = db.get_low_stock_alerts()
     analytics = db.get_manager_analytics()
+    unlinked_legacy = db.count_unlinked_legacy_movements()
     return render_template(
         "admin.html",
         users=users,
         warehouses=warehouses,
         items=items,
         alerts=alerts,
-        analytics=analytics
+        analytics=analytics,
+        unlinked_legacy=unlinked_legacy,
     )
 
 
@@ -743,12 +745,29 @@ def void_movement_route(mid):
 @app.route("/admin/rebuild-stock", methods=["POST"])
 @login_required(roles=["admin"])
 def admin_rebuild_stock():
-    res = db.rebuild_stock()
-    flash(
-        f"✅ تم إعادة بناء جدول الأرصدة من السجل بنجاح "
-        f"({res['rows_written']} رصيد من {res['movements_processed']} حركة فعالة).",
-        "success"
-    )
+    unlinked = db.count_unlinked_legacy_movements()
+    if unlinked["total"] > 0:
+        flash(
+            f"⛔ تم إيقاف إعادة البناء! يوجد {unlinked['total']} حركة قديمة غير مربوطة "
+            f"(تحويلات: {unlinked['unlinked_transfers']}، مرتجعات: {unlinked['unlinked_returns']}). "
+            f"شغّل `python migrate_legacy_ledger.py` أولاً.",
+            "danger"
+        )
+        return redirect(url_for("admin_dashboard"))
+    try:
+        res = db.rebuild_stock()
+        before_map = {w["id"]: w["total_qty"] for w in res["before"]}
+        summary_parts = [
+            f"{w['name']}: {before_map.get(w['id'], 0):.1f} ⬅️ {w['total_qty']:.1f}"
+            for w in res["after"]
+        ]
+        flash(
+            f"✅ تم إعادة بناء جدول الأرصدة ({res['rows_written']} رصيد من {res['movements_processed']} حركة). "
+            + " | ".join(summary_parts),
+            "success"
+        )
+    except RuntimeError as e:
+        flash(f"⛔ {e}", "danger")
     return redirect(url_for("admin_dashboard"))
 
 

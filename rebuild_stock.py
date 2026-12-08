@@ -1,14 +1,21 @@
 """
 Rebuild Stock Cache from Movements Ledger (Manual Step after Legacy Backfill)
 يعيد بناء جدول الأرصدة (stock) من سجل الحركات غير الملغاة ويطبع رصيد كل مخزن قبل وبعد.
+يرفض التشغيل إذا وُجدت سطور TRANSFERRED أو RETURNED قديمة بدون سطر مقابل.
 """
 
+import sys
 import database as db
 
 
 def main():
     db.init_db()
-    result = db.rebuild_stock()
+    try:
+        result = db.rebuild_stock()
+    except RuntimeError as e:
+        print(f"ERROR: {e}")
+        sys.exit(1)
+
     before_map = {w["id"]: w for w in result["before"]}
     after_map = {w["id"]: w for w in result["after"]}
 

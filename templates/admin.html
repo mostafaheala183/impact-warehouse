@@ -132,13 +132,25 @@
         <a href="{{ url_for('download_backup') }}" class="btn btn-primary w-100 mb-2">
           <i class="bi bi-cloud-arrow-down-fill me-1"></i>تحميل نسخة احتياطية (.db)
         </a>
+        {% if unlinked_legacy and unlinked_legacy.total > 0 %}
+        <div class="alert alert-danger py-2 small mb-2">
+          <i class="bi bi-exclamation-octagon-fill me-1"></i>
+          يوجد <strong>{{ unlinked_legacy.total }}</strong> حركة قديمة غير مربوطة
+          (تحويلات: {{ unlinked_legacy.unlinked_transfers }}، مرتجعات: {{ unlinked_legacy.unlinked_returns }}).
+          شغّل <code>python migrate_legacy_ledger.py</code> قبل إعادة البناء.
+        </div>
+        <button type="button" class="btn btn-outline-secondary w-100 fw-bold mb-2" disabled>
+          <i class="bi bi-lock me-1"></i>إعادة البناء موقوفة (حركات غير مربوطة: {{ unlinked_legacy.total }})
+        </button>
+        {% else %}
         <form method="POST" action="{{ url_for('admin_rebuild_stock') }}" class="mb-2"
               onsubmit="return confirm('إعادة بناء جدول الأرصدة بالكامل من سجل الحركات غير الملغاة؟')">
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
           <button type="submit" class="btn btn-outline-warning text-dark w-100 fw-bold">
-            <i class="bi bi-arrow-repeat me-1"></i>إعادة بناء الأرصدة من السجل (Rebuild)
+            <i class="bi bi-arrow-repeat me-1"></i>إعادة بناء الأرصدة من السجل (غير مربوطة: 0)
           </button>
         </form>
+        {% endif %}
         <a href="{{ url_for('health') }}" target="_blank" class="btn btn-outline-secondary w-100">
           <i class="bi bi-heart-pulse-fill me-1"></i>فحص حالة الخادم (Health Check)
         </a>
