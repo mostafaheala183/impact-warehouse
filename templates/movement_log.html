@@ -35,6 +35,7 @@
           <option {% if filters.type=='DAMAGED' %}selected{% endif %}>DAMAGED</option>
           <option {% if filters.type=='LOSS' %}selected{% endif %}>LOSS</option>
           <option {% if filters.type=='RECEIVED' %}selected{% endif %}>RECEIVED</option>
+          <option {% if filters.type=='OPENING' %}selected{% endif %}>OPENING</option>
           <option {% if filters.type=='ADJUSTMENT' %}selected{% endif %}>ADJUSTMENT</option>
         </select>
       </div>
@@ -106,6 +107,7 @@
                   {% elif log.type == 'DAMAGED' %}تالف
                   {% elif log.type == 'LOSS' %}ضائع
                   {% elif log.type == 'RECEIVED' %}مستلم (IN)
+                  {% elif log.type == 'OPENING' %}جرد افتتاحي (IN)
                   {% elif log.type == 'ADJUSTMENT' %}تسوية جرد
                   {% else %}{{ log.type }}{% endif %}
                 </span>

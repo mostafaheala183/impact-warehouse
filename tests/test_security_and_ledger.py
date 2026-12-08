@@ -704,6 +704,55 @@ class ImpactWMSTestCase(unittest.TestCase):
         con.close()
         self.assertIsNone(ip_row_after)
 
+    # ── 3.5ج.3 مستند الجرد الافتتاحي (OPENING) مرة واحدة + اعتماد للثاني + خارج الفاقد والتسويات ──
+    def test_item35c_3_opening_inventory_once_and_approval(self):
+        self.db.add_item("OPN-001", "صاروخ افتتاحي", "قطعة", 1000.0, "TLS", 2, "A-1", "عام")
+        wid = self.db.create_site_warehouse("مصنع افتتاحي", "2026-12-01")
+
+        # 1) أول جرد افتتاحي يقبل مباشرة (OPENING / IN)
+        res1 = self.db.record_opening_inventory(
+            wid, [{"item_id": 1, "qty": 15}], user_id=4, reason="جرد افتتاحي أول المدة"
+        )
+        self.assertTrue(res1["ok"])
+        self.assertTrue(res1["doc_no"].startswith("OPN-"))
+
+        # التحقق أن OPENING يبني الرصيد ويطابق rebuild_stock ولا يدخل في الفاقد أو التسويات
+        self.db.rebuild_stock()
+        rep = self.db.get_overhaul_closing_report(wid)
+        self.assertEqual(rep["totals"]["adjustment_cost"], 0.0)
+        self.assertEqual(rep["totals"]["total_loss_value"], 0.0)
+        self.assertEqual(rep["reconciliation"]["stock_total_qty"], 15.0)
+        self.assertTrue(rep["reconciliation"]["is_matched"])
+
+        loss_rep = self.db.get_loss_summary_report(factory="مصنع افتتاحي")
+        self.assertEqual(loss_rep["grand_totals"]["adjustment_cost"], 0.0)
+        self.assertEqual(loss_rep["grand_totals"]["total_loss_value"], 0.0)
+
+        # 2) جرد افتتاحي ثانٍ بدون اعتماد يترفض (requires_approval=True)
+        res2_no_app = self.db.record_opening_inventory(
+            wid, [{"item_id": 1, "qty": 5}], user_id=4, reason="جرد إضافي بدون اعتماد"
+        )
+        self.assertFalse(res2_no_app["ok"])
+        self.assertTrue(res2_no_app.get("requires_approval"))
+
+        # اعتماد من storekeeper (user_id=4) غير مصرح له -> يترفض
+        res2_bad_app = self.db.record_opening_inventory(
+            wid, [{"item_id": 1, "qty": 5}], user_id=4, reason="محاولة اعتماد غير مصرح", approved_by=4
+        )
+        self.assertFalse(res2_bad_app["ok"])
+
+        # 3) جرد افتتاحي ثانٍ باعتماد manager (user_id=2) يقبل ويحفظ approved_by
+        res2_ok = self.db.record_opening_inventory(
+            wid, [{"item_id": 1, "qty": 5}], user_id=4, reason="جرد افتتاحي تكميلي معتمد", approved_by=2
+        )
+        self.assertTrue(res2_ok["ok"])
+        self.assertEqual(res2_ok["approved_by"], 2)
+
+        con = self.db.get_db()
+        qty_now = con.execute("SELECT qty FROM stock WHERE warehouse_id=? AND item_id=1", (wid,)).fetchone()[0]
+        con.close()
+        self.assertEqual(qty_now, 20.0)
+
 
 if __name__ == "__main__":
     unittest.main()

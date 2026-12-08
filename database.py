@@ -18,8 +18,9 @@ DB = os.environ.get("IMPACT_DB_PATH", os.path.join(BASE_DIR, "impact_warehouse.d
 VALID_ROLES = ("admin", "manager", "accounts", "storekeeper")
 FORBIDDEN_DEFAULT_PASSWORDS = ("admin123", "manager123", "accounts123", "keeper123")
 
-IN_MOVEMENT_TYPES = ("RECEIVED", "TRANSFERRED", "RETURN_IN")
+IN_MOVEMENT_TYPES = ("RECEIVED", "TRANSFERRED", "RETURN_IN", "OPENING")
 OUT_MOVEMENT_TYPES = ("TRANSFER_OUT", "RETURNED", "CONSUMED", "DAMAGED", "LOSS")
+APPROVAL_ROLES = ("admin", "manager", "accounts")
 
 
 def cairo_now():
@@ -114,6 +115,7 @@ def init_db():
             voided_by    INTEGER,
             voided_at    TEXT,
             is_backfill  INTEGER NOT NULL DEFAULT 0,
+            approved_by  INTEGER,
             FOREIGN KEY (warehouse_id) REFERENCES warehouses(id),
             FOREIGN KEY (item_id)      REFERENCES items(id),
             FOREIGN KEY (user_id)      REFERENCES users(id)
@@ -176,6 +178,7 @@ def init_db():
         ("movements", "voided_by", "INTEGER"),
         ("movements", "voided_at", "TEXT"),
         ("movements", "is_backfill", "INTEGER NOT NULL DEFAULT 0"),
+        ("movements", "approved_by", "INTEGER"),
     ]
     for tbl, col, definition in migrations:
         try:
@@ -803,6 +806,92 @@ def add_to_main_stock(item_id, qty, ref_no="", user_id=None, reason=""):
     return mid
 
 
+def record_opening_inventory(warehouse_id: int, lines: list, user_id=None, reason="", ref_no="", approved_by=None) -> dict:
+    """
+    مستند جرد افتتاحي (OPENING):
+    - نوع حركة منفصل (OPENING / IN) غير داخل في الفاقد ولا في التسويات.
+    - مسموح مرة واحدة مباشرة لكل مخزن.
+    - أي جرد افتتاحي ثانٍ على نفس المخزن يحتاج اعتماد (admin/manager/accounts).
+    """
+    reason_text = (reason or "").strip()
+    if not reason_text:
+        return {"ok": False, "msg": "سبب الجرد الافتتاحي إجباري ولا يمكن تركه فارغاً."}
+    if not lines:
+        return {"ok": False, "msg": "يجب إدخال صنف واحد على الأقل في مستند الجرد الافتتاحي."}
+
+    con = get_db()
+    cur = con.cursor()
+
+    chk = _check_warehouse_writable(cur, warehouse_id, allow_closing=False)
+    if not chk["ok"]:
+        con.close()
+        return chk
+
+    existing_opening = cur.execute(
+        "SELECT COUNT(*) FROM movements WHERE warehouse_id=? AND type='OPENING' AND is_void=0",
+        (warehouse_id,)
+    ).fetchone()[0]
+
+    approver_id = None
+    if existing_opening > 0:
+        if approved_by is None:
+            con.close()
+            return {
+                "ok": False,
+                "requires_approval": True,
+                "msg": "تم تسجيل جرد افتتاحي لهذا المخزن من قبل. أي جرد افتتاحي إضافي يحتاج اعتماد من المدير أو الحسابات أو الأدمن."
+            }
+        approver = cur.execute("SELECT id, role FROM users WHERE id=?", (approved_by,)).fetchone()
+        if not approver or approver["role"] not in APPROVAL_ROLES:
+            con.close()
+            return {
+                "ok": False,
+                "requires_approval": True,
+                "msg": "المستخدم المعتمد لا يملك صلاحية اعتماد جرد افتتاحي إضافي."
+            }
+        approver_id = approver["id"]
+
+    doc_no = _generate_doc_no("OPN")
+    now_iso = cairo_now_iso()
+    movement_ids = []
+
+    for line in lines:
+        item_id = int(line["item_id"])
+        qty = float(line["qty"])
+        if qty <= 0:
+            con.rollback()
+            con.close()
+            return {"ok": False, "msg": "كمية كل صنف في الجرد الافتتاحي يجب أن تكون أكبر من صفر."}
+        item_row = cur.execute("SELECT unit_cost FROM items WHERE id=?", (item_id,)).fetchone()
+        if not item_row:
+            con.rollback()
+            con.close()
+            return {"ok": False, "msg": f"الصنف #{item_id} غير موجود."}
+        uc = float(line["unit_cost"]) if line.get("unit_cost") is not None else float(item_row["unit_cost"])
+        cur.execute(
+            """
+            INSERT INTO movements
+                (warehouse_id, item_id, type, direction, doc_no, qty, cost, unit_cost,
+                 date, note, reason, ref_no, user_id, approved_by)
+            VALUES (?, ?, 'OPENING', 'IN', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (warehouse_id, item_id, doc_no, qty, round(qty * uc, 2), uc,
+             now_iso, reason_text, reason_text, ref_no, user_id, approver_id)
+        )
+        movement_ids.append(cur.lastrowid)
+        _sync_stock_pair(cur, warehouse_id, item_id)
+
+    con.commit()
+    con.close()
+    return {
+        "ok": True,
+        "msg": f"تم تسجيل مستند الجرد الافتتاحي ({doc_no}) لعدد {len(movement_ids)} صنف بنجاح.",
+        "doc_no": doc_no,
+        "movement_ids": movement_ids,
+        "approved_by": approver_id,
+    }
+
+
 def get_stock(warehouse_id):
     con = get_db()
     rows = con.execute("""
@@ -1330,6 +1419,7 @@ def get_overhaul_closing_report(warehouse_id: int) -> dict:
             COALESCE(SUM(CASE WHEN m.type='LOSS' THEN m.cost ELSE 0 END), 0) AS loss_cost,
             COALESCE(SUM(CASE WHEN m.type='ADJUSTMENT' THEN m.qty ELSE 0 END), 0) AS adjustment_qty,
             COALESCE(SUM(CASE WHEN m.type='ADJUSTMENT' THEN m.cost ELSE 0 END), 0) AS adjustment_cost,
+            COALESCE(SUM(CASE WHEN m.type='OPENING' THEN m.qty ELSE 0 END), 0) AS opening_qty,
             COALESCE(AVG(NULLIF(m.unit_cost, 0)), 0) AS avg_mov_unit_cost
         FROM movements m
         JOIN items i ON i.id = m.item_id
@@ -1365,13 +1455,14 @@ def get_overhaul_closing_report(warehouse_id: int) -> dict:
         los_qty = float(r["loss_qty"])
         adj_qty = float(r["adjustment_qty"])
         adj_cost = float(r["adjustment_cost"])
+        opening_qty = float(r["opening_qty"])
 
         # سعر الحركة وقتها (وليس سعر الصنف اليوم)
         mov_unit_cost = round(t_cost / t_qty, 4) if t_qty > 0 else float(r["avg_mov_unit_cost"])
 
-        # الرصيد المحسوب من مجموع الحركات = خرج + تسويات - رجع - مستهلك - تالف - مفقود
-        ledger_bal = round(t_qty + adj_qty - ret_qty - con_qty - dam_qty - los_qty, 6)
-        # غير المرتجع لا يزيد بالتسويات الموجبة (الفائض ليس فاقداً)
+        # الرصيد المحسوب من مجموع الحركات = افتتاحي + خرج + تسويات - رجع - مستهلك - تالف - مفقود
+        ledger_bal = round(opening_qty + t_qty + adj_qty - ret_qty - con_qty - dam_qty - los_qty, 6)
+        # غير المرتجع لا يشمل الجرد الافتتاحي ولا يزيد بالتسويات الموجبة
         unret_qty = max(0.0, round(t_qty + min(0.0, adj_qty) - ret_qty - con_qty - dam_qty - los_qty, 6))
         cur_stock = round(float(r["current_stock_qty"]), 6)
 

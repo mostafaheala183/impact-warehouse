@@ -915,6 +915,37 @@ def transfer():
     return redirect(url_for("factory_dashboard", wid=site_wid))
 
 
+@app.route("/opening-inventory", methods=["POST"])
+@login_required(roles=["admin", "manager", "accounts", "storekeeper"])
+def opening_inventory():
+    warehouse_id = int(request.form.get("warehouse_id"))
+    require_warehouse_access(warehouse_id)
+
+    item_id = int(request.form.get("item_id"))
+    qty = float(request.form.get("qty", 0))
+    reason = (request.form.get("reason") or "").strip()
+    ref_no = request.form.get("ref_no", "").strip()
+
+    approved_by = None
+    if request.form.get("approve_reopen") == "1" and session.get("role") in db.APPROVAL_ROLES:
+        approved_by = session.get("user_id")
+
+    res = db.record_opening_inventory(
+        warehouse_id=warehouse_id,
+        lines=[{"item_id": item_id, "qty": qty}],
+        user_id=session.get("user_id"),
+        reason=reason,
+        ref_no=ref_no,
+        approved_by=approved_by,
+    )
+    if res["ok"]:
+        flash(f"✅ {res['msg']}", "success")
+        return redirect(url_for("factory_dashboard", wid=warehouse_id) if warehouse_id != 1 else url_for("items_page"))
+    status_code = 403 if res.get("requires_approval") else 400
+    flash(f"❌ {res['msg']}", "danger")
+    return redirect(url_for("factory_dashboard", wid=warehouse_id) if warehouse_id != 1 else url_for("items_page")), status_code
+
+
 @app.route("/movement", methods=["POST"])
 @login_required(roles=["admin", "storekeeper"])
 def movement():
