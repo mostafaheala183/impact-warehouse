@@ -924,6 +924,8 @@ def opening_page():
     wid_arg = request.args.get("wid", "").strip()
     selected_wh = None
     if wid_arg and wid_arg.isdigit():
+        if int(wid_arg) == 1:
+            abort(400, description="ممنوع تسجيل جرد افتتاحي على المستودع الرئيسي (IMPACT HQ).")
         selected_wh = require_warehouse_access(int(wid_arg))
     elif allowed_wh:
         selected_wh = allowed_wh[0]
@@ -949,6 +951,9 @@ def opening_page():
 @login_required(roles=["admin", "manager", "accounts", "storekeeper"])
 def opening_inventory():
     warehouse_id = int(request.form.get("warehouse_id"))
+    if warehouse_id == 1:
+        flash("❌ ممنوع تسجيل جرد افتتاحي على المستودع الرئيسي (IMPACT HQ) لأي دور.", "danger")
+        return redirect(url_for("opening_page")), 400
     require_warehouse_access(warehouse_id)
 
     item_id = int(request.form.get("item_id"))

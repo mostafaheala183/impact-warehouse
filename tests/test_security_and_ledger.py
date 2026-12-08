@@ -789,6 +789,22 @@ class ImpactWMSTestCase(unittest.TestCase):
         html_mgr = self.client.get(f"/opening?wid={wa}").data.decode("utf-8")
         self.assertIn("approve_reopen", html_mgr)
 
+    # ── المرحلة 4 (2): منع الجرد الافتتاحي على المستودع الرئيسي لأي دور ────
+    def test_phase4_item2_block_opening_on_main_warehouse(self):
+        self.db.add_item("OPM-001", "صاروخ", "قطعة", 500.0, "TLS", 2, "A-1", "عام")
+        # رفض على مستوى الداتابيز
+        res = self.db.record_opening_inventory(1, [{"item_id": 1, "qty": 10}], user_id=1, reason="محاولة على الرئيسي")
+        self.assertFalse(res["ok"])
+        self.assertIn("الرئيسي", res["msg"])
+
+        # رفض على مستوى /opening-inventory لكل الأدوار (حتى admin و manager و accounts)
+        for role, uid in (("admin", 1), ("manager", 2), ("accounts", 3), ("storekeeper", 4)):
+            tok = self._login_as(role, username=role, user_id=uid)
+            r = self.client.post("/opening-inventory", data={
+                "csrf_token": tok, "warehouse_id": 1, "item_id": 1, "qty": 10, "reason": "محاولة"
+            })
+            self.assertEqual(r.status_code, 400, f"Role {role} should get 400 on main warehouse opening")
+
 
 if __name__ == "__main__":
     unittest.main()

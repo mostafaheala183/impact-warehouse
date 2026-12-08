@@ -828,6 +828,8 @@ def record_opening_inventory(warehouse_id: int, lines: list, user_id=None, reaso
         return {"ok": False, "msg": "سبب الجرد الافتتاحي إجباري ولا يمكن تركه فارغاً."}
     if not lines:
         return {"ok": False, "msg": "يجب إدخال صنف واحد على الأقل في مستند الجرد الافتتاحي."}
+    if int(warehouse_id) == 1:
+        return {"ok": False, "msg": "ممنوع تسجيل جرد افتتاحي على المستودع الرئيسي (IMPACT HQ) لأي دور."}
 
     con = get_db()
     cur = con.cursor()
@@ -836,6 +838,9 @@ def record_opening_inventory(warehouse_id: int, lines: list, user_id=None, reaso
     if not chk["ok"]:
         con.close()
         return chk
+    if chk["warehouse"]["is_main"]:
+        con.close()
+        return {"ok": False, "msg": "ممنوع تسجيل جرد افتتاحي على المستودع الرئيسي (IMPACT HQ) لأي دور."}
 
     existing_opening = cur.execute(
         "SELECT COUNT(*) FROM movements WHERE warehouse_id=? AND type='OPENING' AND is_void=0",
