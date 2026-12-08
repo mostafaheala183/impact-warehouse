@@ -190,7 +190,9 @@ class ImpactWMSTestCase(unittest.TestCase):
         # /backup/download للأدمن فقط
         self.assertEqual(self.client.get("/backup/download").status_code, 302)
         self._login_as("admin", username="admin", user_id=1)
-        self.assertEqual(self.client.get("/backup/download").status_code, 200)
+        r_bk = self.client.get("/backup/download")
+        self.assertEqual(r_bk.status_code, 200)
+        r_bk.close()
 
     # ── 4. دورة حياة العمرة وتقارير الإقفال والفاقد المجمع ───────────────────
     def test_overhaul_lifecycle_and_loss_reports(self):
