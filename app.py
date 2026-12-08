@@ -814,11 +814,14 @@ def factory_set_status(wid):
 @app.route("/factory/<int:wid>/closing-report")
 @login_required()
 def overhaul_closing_report(wid):
-    require_warehouse_access(wid)
+    if wid == 1:
+        abort(404, description="المستودع الرئيسي (IMPACT HQ) ليس عمرة ولا يوجد له تقرير إقفال.")
+    wh = require_warehouse_access(wid)
+    if wh["is_main"]:
+        abort(404, description="المستودع الرئيسي ليس عمرة ولا يوجد له تقرير إقفال.")
     report = db.get_overhaul_closing_report(wid)
     if not report:
-        flash("المستودع غير موجود.", "danger")
-        return redirect(url_for("index"))
+        abort(404, description="المستودع غير موجود.")
     if not can_view_prices():
         report = strip_prices(report)
     return render_template("closing_report.html", report=report)

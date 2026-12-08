@@ -623,6 +623,20 @@ class ImpactWMSTestCase(unittest.TestCase):
         loss_pos = self.db.get_loss_summary_report(factory="مصنع فائض")
         self.assertEqual(loss_pos["grand_totals"]["total_loss_value"], 10000.0)
 
+    # ── 3.5ب.6 إغلاق اتصال SQLite عند reason فاضي + 404 لـ /factory/1/closing-report ──
+    def test_item35b_6_main_closing_report_404_and_clean_empty_reason(self):
+        self._login_as("admin", username="admin", user_id=1)
+        r = self.client.get("/factory/1/closing-report")
+        self.assertEqual(r.status_code, 404)
+        self.assertIsNone(self.db.get_overhaul_closing_report(1))
+
+        # reason فاضي يرجع فشل نظيف بدون تسريب اتصال مفتوح
+        self.db.add_item("CLN-001", "مفتاح", "قطعة", 100.0, "TLS", 2, "A-1", "عام")
+        self.db.add_to_main_stock(1, 10, "PO-1", user_id=1, reason="توريد")
+        wid = self.db.create_site_warehouse("مصنع نظيف", "2026-12-01")
+        self.assertFalse(self.db.transfer(wid, 1, 2, 100.0, user_id=1, reason="")["ok"])
+        self.assertFalse(self.db.record_movement(wid, 1, "CONSUMED", 1, 100.0, user_id=1, reason="")["ok"])
+
 
 if __name__ == "__main__":
     unittest.main()

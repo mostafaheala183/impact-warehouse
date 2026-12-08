@@ -922,6 +922,10 @@ def transfer(site_wid: int, item_id: int, qty: float, unit_cost: float, note="",
     if site_wid == 1:
         return {"ok": False, "msg": "لا يمكن التحويل من المستودع الرئيسي إلى نفسه!"}
 
+    reason_text = (reason or note or "").strip()
+    if not reason_text:
+        return {"ok": False, "msg": "سبب التحويل إجباري ولا يمكن تركه فارغاً."}
+
     con = get_db()
     cur = con.cursor()
 
@@ -939,10 +943,6 @@ def transfer(site_wid: int, item_id: int, qty: float, unit_cost: float, note="",
     if not row or row[0] < qty:
         con.close()
         return {"ok": False, "msg": "الرصيد في المستودع الرئيسي غير كافٍ لإتمام التحويل!"}
-
-    reason_text = (reason or note or "").strip()
-    if not reason_text:
-        return {"ok": False, "msg": "سبب التحويل إجباري ولا يمكن تركه فارغاً."}
 
     doc_no = _generate_doc_no("TRF")
     now_iso = cairo_now_iso()
@@ -989,6 +989,10 @@ def record_movement(warehouse_id: int, item_id: int, mtype: str,
     if mtype == 'RETURNED' and warehouse_id == 1:
         return {"ok": False, "msg": "لا يمكن تسجيل مرتجع من المستودع الرئيسي إلى نفسه!"}
 
+    reason_text = (reason or note or "").strip()
+    if not reason_text:
+        return {"ok": False, "msg": "سبب الحركة إجباري ولا يمكن تركه فارغاً."}
+
     con = get_db()
     cur = con.cursor()
 
@@ -1007,11 +1011,6 @@ def record_movement(warehouse_id: int, item_id: int, mtype: str,
     if not row or row[0] < qty:
         con.close()
         return {"ok": False, "msg": "الرصيد في هذا المستودع غير كافٍ لإتمام العملية!"}
-
-    reason_text = (reason or note or "").strip()
-    if not reason_text:
-        con.close()
-        return {"ok": False, "msg": "سبب الحركة إجباري ولا يمكن تركه فارغاً."}
 
     now_iso = cairo_now_iso()
     total_cost = qty * unit_cost
@@ -1304,7 +1303,7 @@ def get_overhaul_closing_report(warehouse_id: int) -> dict:
         LEFT JOIN users u ON u.id = w.closed_by
         WHERE w.id = ?
     """, (warehouse_id,)).fetchone()
-    if not wh:
+    if not wh or wh["is_main"] or warehouse_id == 1:
         con.close()
         return None
 
