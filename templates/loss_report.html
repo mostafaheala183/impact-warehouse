@@ -80,6 +80,7 @@
           <tr>
             <th>المصنع</th>
             <th class="text-center">عدد العمرات</th>
+            <th class="text-center text-secondary">رصيد افتتاحي</th>
             <th class="text-center">قيمة المحوّل</th>
             <th class="text-center">التالف</th>
             <th class="text-center">المفقود</th>
@@ -93,6 +94,7 @@
           <tr>
             <td class="fw-bold">{{ f.factory }}</td>
             <td class="text-center">{{ f.overhauls_count }}</td>
+            <td class="text-center text-secondary">{{ "{:,.2f}".format(f.opening_cost) }}</td>
             <td class="text-center text-primary">{{ "{:,.2f}".format(f.transferred_cost) }}</td>
             <td class="text-center text-danger">{{ "{:,.2f}".format(f.damaged_cost) }}</td>
             <td class="text-center" style="color:#8338ec;">{{ "{:,.2f}".format(f.loss_cost) }}</td>
@@ -101,7 +103,7 @@
             <td class="text-center fw-bold text-danger fs-6">{{ "{:,.2f}".format(f.total_loss_value) }} ج.م</td>
           </tr>
           {% else %}
-          <tr><td colspan="8" class="text-center text-muted py-4">لا توجد بيانات فاقد مطابقة للفترة المحددة.</td></tr>
+          <tr><td colspan="9" class="text-center text-muted py-4">لا توجد بيانات فاقد مطابقة للفترة المحددة.</td></tr>
           {% endfor %}
         </tbody>
       </table>
@@ -120,9 +122,11 @@
       <table class="table table-hover mb-0">
         <thead>
           <tr>
+            <th>المستودع / العمرة</th>
             <th>المصنع</th>
             <th>تاريخ العمرة</th>
             <th>الحالة</th>
+            <th class="text-center text-secondary">رصيد افتتاحي</th>
             <th class="text-center">التالف</th>
             <th class="text-center">المفقود</th>
             <th class="text-center">غير المرتجع</th>
@@ -134,6 +138,7 @@
         <tbody>
           {% for ov in data.by_overhaul %}
           <tr>
+            <td class="small fw-semibold">{{ ov.warehouse_name }}</td>
             <td class="fw-bold">{{ ov.factory }}</td>
             <td><span class="badge bg-secondary">{{ ov.overhaul_date }}</span></td>
             <td>
@@ -141,6 +146,7 @@
               {% elif ov.status == 'CLOSING' %}<span class="badge bg-warning text-dark">جاري الإقفال</span>
               {% else %}<span class="badge bg-success">مفتوح</span>{% endif %}
             </td>
+            <td class="text-center text-secondary">{{ "{:,.2f}".format(ov.opening_cost) }}</td>
             <td class="text-center text-danger">{{ "{:,.2f}".format(ov.damaged_cost) }}</td>
             <td class="text-center" style="color:#8338ec;">{{ "{:,.2f}".format(ov.loss_cost) }}</td>
             <td class="text-center text-warning fw-semibold">{{ "{:,.2f}".format(ov.unreturned_cost) }}</td>
@@ -153,7 +159,7 @@
             </td>
           </tr>
           {% else %}
-          <tr><td colspan="9" class="text-center text-muted py-4">لا توجد عمرات مطابقة.</td></tr>
+          <tr><td colspan="11" class="text-center text-muted py-4">لا توجد عمرات مطابقة.</td></tr>
           {% endfor %}
         </tbody>
       </table>

@@ -805,6 +805,44 @@ class ImpactWMSTestCase(unittest.TestCase):
             })
             self.assertEqual(r.status_code, 400, f"Role {role} should get 400 on main warehouse opening")
 
+    # ── المرحلة 4 (3): رصيد افتتاحي في تقرير الإقفال والفقد + مطابقة دورة كاملة ──
+    def test_phase4_item3_opening_in_closing_and_loss_reports_full_cycle(self):
+        self.db.add_item("CYC-001", "صاروخ دورة كاملة", "قطعة", 500.0, "TLS", 2, "A-1", "عام")
+        self.db.add_to_main_stock(1, 50, "PO-1", user_id=1, reason="توريد")
+        wid = self.db.create_site_warehouse("مصنع دورة كاملة", "2026-12-01")
+
+        # دورة كاملة: جرد افتتاحي 10 + تحويل 8 - استهلاك 3 - إرجاع 2 - تالف 1 + تسوية (-2) => 10+8-3-2-1-2 = 10
+        self.assertTrue(self.db.record_opening_inventory(wid, [{"item_id": 1, "qty": 10}], user_id=1, reason="افتتاحي")["ok"])
+        self.assertTrue(self.db.transfer(wid, 1, 8, 500.0, user_id=1, reason="تحويل")["ok"])
+        self.assertTrue(self.db.record_movement(wid, 1, "CONSUMED", 3, 500.0, user_id=1, reason="استهلاك")["ok"])
+        self.assertTrue(self.db.record_movement(wid, 1, "RETURNED", 2, 500.0, user_id=1, reason="إرجاع")["ok"])
+        self.assertTrue(self.db.record_movement(wid, 1, "DAMAGED", 1, 500.0, user_id=1, reason="تالف")["ok"])
+        # الرصيد الآن 12، نسوّيه إلى 10 (فارق -2)
+        self.assertTrue(self.db.adjust_stock(wid, 1, 10, reason="عجز جرد 2", user_id=1)["ok"])
+
+        rep = self.db.get_overhaul_closing_report(wid)
+        row = rep["items"][0]
+        visible_sum = (
+            row["opening_qty"]
+            + row["transferred_qty"]
+            + row["adjustment_qty"]
+            - row["returned_qty"]
+            - row["consumed_qty"]
+            - row["damaged_qty"]
+            - row["loss_qty"]
+        )
+        self.assertEqual(visible_sum, row["ledger_balance_qty"])
+        self.assertEqual(visible_sum, row["current_stock_qty"])
+        self.assertEqual(visible_sum, 10.0)
+        self.assertTrue(rep["reconciliation"]["is_matched"])
+
+        # التحقق من ظهور عمود رصيد افتتاحي في القوالب
+        self._login_as("manager", username="manager", user_id=2)
+        self.assertIn("رصيد افتتاحي", self.client.get(f"/factory/{wid}/closing-report").data.decode("utf-8"))
+        loss_html = self.client.get("/reports/loss").data.decode("utf-8")
+        self.assertIn("رصيد افتتاحي", loss_html)
+        self.assertIn("المستودع / العمرة", loss_html)
+
 
 if __name__ == "__main__":
     unittest.main()
