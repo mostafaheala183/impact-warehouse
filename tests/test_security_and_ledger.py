@@ -1,0 +1,240 @@
+"""
+Automated tests for Impact Warehouse Management System (Phases 1, 2, 3):
+  1. Double-entry transfers & RETURNED fix
+  2. rebuild_stock cache reconstruction & soft-void ledger integrity
+  3. Price visibility & unit_cost edit permissions, @login_required, CSRF, forced password change
+  4. Overhaul lifecycle (OPEN -> CLOSING -> CLOSED), closing report, and loss aggregation
+"""
+
+import os
+import re
+import tempfile
+import unittest
+
+
+class ImpactWMSTestCase(unittest.TestCase):
+    def setUp(self):
+        self.tmp_db = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        self.tmp_db.close()
+        os.environ["IMPACT_DB_PATH"] = self.tmp_db.name
+
+        import database as db
+        import app as app_mod
+
+        self.db = db
+        self.app_mod = app_mod
+        self.app = app_mod.app
+        self.app.config["TESTING"] = True
+        self.db.init_db()
+        self.client = self.app.test_client()
+
+    def tearDown(self):
+        try:
+            os.unlink(self.tmp_db.name)
+        except OSError:
+            pass
+        for ext in ("-wal", "-shm"):
+            p = self.tmp_db.name + ext
+            if os.path.exists(p):
+                try:
+                    os.unlink(p)
+                except OSError:
+                    pass
+
+    def _login_as(self, role, username=None, user_id=1):
+        with self.client.session_transaction() as sess:
+            sess["user_id"] = user_id
+            sess["username"] = username or role
+            sess["full_name"] = f"Test {role}"
+            sess["role"] = role
+            sess["must_change_password"] = False
+            sess["_csrf_token"] = "test-csrf-token"
+        return "test-csrf-token"
+
+    # ── 1. التحويل المزدوج وإصلاح RETURNED ─────────────────────────────────
+    def test_double_entry_transfer_and_return(self):
+        self.db.add_item("TLS-GEN-AGR-001", "صاروخ 9 بوصة", "قطعة", 2500.0, "TLS", 2, "A-1", "عام")
+        self.db.add_to_main_stock(1, 10, "REC-01", user_id=1, reason="توريد")
+        wid = self.db.create_site_warehouse("مصنع السويس", "2026-12-01")
+
+        # تحويل 6 قطع للموقع
+        res = self.db.transfer(wid, 1, 6, 2500.0, "لأعمال الطاحونة", "REF-1", user_id=1, reason="تجهيز عمرة")
+        self.assertTrue(res["ok"])
+        self.assertTrue(res["doc_no"].startswith("TRF-"))
+
+        con = self.db.get_db()
+        rows = con.execute("SELECT * FROM movements WHERE doc_no=?", (res["doc_no"],)).fetchall()
+        self.assertEqual(len(rows), 2, "Transfer must write exactly 2 linked ledger rows")
+
+        legs = {(r["warehouse_id"], r["type"], r["direction"], r["qty"]) for r in rows}
+        self.assertIn((1, "TRANSFER_OUT", "OUT", 6.0), legs)
+        self.assertIn((wid, "TRANSFERRED", "IN", 6.0), legs)
+        for r in rows:
+            self.assertEqual(r["user_id"], 1)
+            self.assertEqual(r["reason"], "تجهيز عمرة")
+            self.assertRegex(r["date"], r"\+0[23]:00$")
+
+        # ممنوع RETURNED على المستودع الرئيسي
+        bad_ret = self.db.record_movement(1, 1, "RETURNED", 2, 2500.0, user_id=1)
+        self.assertFalse(bad_ret["ok"])
+
+        # إرجاع 2 قطعة من الموقع للرئيسي (مزدوج)
+        ret = self.db.record_movement(wid, 1, "RETURNED", 2, 2500.0, "مرتجع سليم", "RET-1", user_id=1, reason="انتهاء عمل")
+        self.assertTrue(ret["ok"])
+        ret_rows = con.execute("SELECT * FROM movements WHERE doc_no=?", (ret["doc_no"],)).fetchall()
+        self.assertEqual(len(ret_rows), 2)
+
+        main_qty = con.execute("SELECT qty FROM stock WHERE warehouse_id=1 AND item_id=1").fetchone()[0]
+        site_qty = con.execute("SELECT qty FROM stock WHERE warehouse_id=? AND item_id=1", (wid,)).fetchone()[0]
+        con.close()
+        self.assertEqual(main_qty, 6.0)  # 10 - 6 + 2
+        self.assertEqual(site_qty, 4.0)  # 6 - 2
+
+    # ── 2. إعادة بناء الرصيد (rebuild_stock) والإلغاء (VOID) ────────────────
+    def test_rebuild_stock_and_void_ledger(self):
+        self.db.add_item("MEC-MIL-BRG-001", "رولمان بلي", "قطعة", 400.0, "MEC", 5, "B-2", "طواحين")
+        self.db.add_to_main_stock(1, 30, "PO-1", user_id=1)
+        wid = self.db.create_site_warehouse("مصنع أسيوط", "2026-12-05")
+
+        tr = self.db.transfer(wid, 1, 12, 400.0, user_id=1)
+        self.assertTrue(tr["ok"])
+        cons = self.db.record_movement(wid, 1, "CONSUMED", 5, 400.0, "تركيب", user_id=1)
+        self.assertTrue(cons["ok"])
+        ret = self.db.record_movement(wid, 1, "RETURNED", 3, 400.0, "فائض", user_id=1)
+        self.assertTrue(ret["ok"])
+
+        # إفساد جدول stock عمداً ثم إعادة بنائه من movements
+        con = self.db.get_db()
+        con.execute("UPDATE stock SET qty = -999")
+        con.commit()
+
+        rebuilt = self.db.rebuild_stock()
+        self.assertGreaterEqual(rebuilt["rows_written"], 2)
+
+        main_qty = con.execute("SELECT qty FROM stock WHERE warehouse_id=1 AND item_id=1").fetchone()[0]
+        site_qty = con.execute("SELECT qty FROM stock WHERE warehouse_id=? AND item_id=1", (wid,)).fetchone()[0]
+        self.assertEqual(main_qty, 21.0)  # 30 - 12 + 3
+        self.assertEqual(site_qty, 4.0)   # 12 - 5 - 3
+
+        # إلغاء حركة الاستهلاك (VOID) مع سبب -> الحركة تبقى والرصيد يتحدث
+        v = self.db.void_movement(cons["movement_id"], "تسجيل مكرر بالخطأ", user_id=1)
+        self.assertTrue(v["ok"])
+        site_qty_after = con.execute("SELECT qty FROM stock WHERE warehouse_id=? AND item_id=1", (wid,)).fetchone()[0]
+        void_row = con.execute("SELECT is_void, void_reason FROM movements WHERE id=?", (cons["movement_id"],)).fetchone()
+        con.close()
+
+        self.assertEqual(site_qty_after, 9.0)  # 12 - 3
+        self.assertEqual(void_row["is_void"], 1)
+        self.assertEqual(void_row["void_reason"], "تسجيل مكرر بالخطأ")
+
+    # ── 3. صلاحية الأسعار، تسجيل الدخول، CSRF، وتغيير الباسورد ──────────────
+    def test_price_permissions_and_security(self):
+        # 1) كل الـ GET routes مقفولة ما عدا /login
+        for rule in self.app.url_map.iter_rules():
+            if rule.endpoint in ("static", "login"):
+                continue
+            if "GET" in rule.methods:
+                path = re.sub(r"<int:\w+>", "1", rule.rule)
+                r = self.client.get(path)
+                self.assertEqual(r.status_code, 302, f"Route {path} must require login")
+                self.assertIn("/login", r.headers["Location"])
+
+        # 2) CSRF يرفض POST بدون توكن
+        r_csrf = self.client.post("/login", data={"username": "admin", "password": "admin123"})
+        self.assertEqual(r_csrf.status_code, 400)
+
+        # 3) إجبار تغيير الباسورد الافتراضي أول دخول
+        r_login_page = self.client.get("/login")
+        m = re.search(r'name="csrf_token" value="([^"]+)"', r_login_page.data.decode("utf-8"))
+        self.assertIsNotNone(m)
+        r_login = self.client.post("/login", data={"username": "keeper", "password": "keeper123", "csrf_token": m.group(1)})
+        self.assertEqual(r_login.status_code, 302)
+        self.assertIn("/change-password", r_login.headers["Location"])
+
+        # 4) إخفاء الأسعار تماماً عن storekeeper ومنع تعديل unit_cost
+        self.db.add_item("TLS-GEN-DRL-001", "دريل هيلتي", "قطعة", 7654.32, "TLS", 2, "A-2", "عام")
+        self.db.add_to_main_stock(1, 5, "REC-2", user_id=1)
+        wid = self.db.create_site_warehouse("مصنع حلوان", "2026-12-10")
+        self.db.transfer(wid, 1, 2, 7654.32, user_id=1)
+
+        tok = self._login_as("storekeeper", username="keeper", user_id=4)
+        for p in ("/", "/items", "/storekeeper", f"/factory/{wid}", f"/factory/{wid}/closing-report", "/reports/log", "/voucher/1"):
+            resp = self.client.get(p)
+            self.assertEqual(resp.status_code, 200, f"Storekeeper broken on {p}")
+            html = resp.data.decode("utf-8")
+            self.assertNotIn("7,654.32", html, f"Price leaked on {p}")
+            self.assertNotIn("7654.32", html, f"Raw price leaked on {p}")
+
+        # منع تعديل unit_cost لـ storekeeper
+        r_edit = self.client.post("/items/edit", data={
+            "csrf_token": tok, "item_id": 1, "code": "TLS-GEN-DRL-001",
+            "name": "دريل هيلتي", "unit": "قطعة", "unit_cost": "10.0",
+            "category": "TLS", "min_alert_qty": "2"
+        })
+        self.assertEqual(r_edit.status_code, 403)
+        self.assertEqual(self.db.get_item(1)["unit_cost"], 7654.32)
+
+        # السماح لدور accounts برؤية وتعديل السعر
+        tok_acc = self._login_as("accounts", username="accounts", user_id=3)
+        r_acc_items = self.client.get("/items")
+        self.assertIn("7,654.32", r_acc_items.data.decode("utf-8"))
+        r_acc_edit = self.client.post("/items/edit", data={
+            "csrf_token": tok_acc, "item_id": 1, "code": "TLS-GEN-DRL-001",
+            "name": "دريل هيلتي", "unit": "قطعة", "unit_cost": "8000.0",
+            "category": "TLS", "min_alert_qty": "2"
+        })
+        self.assertEqual(r_acc_edit.status_code, 302)
+        self.assertEqual(self.db.get_item(1)["unit_cost"], 8000.0)
+
+        # /backup/download للأدمن فقط
+        self.assertEqual(self.client.get("/backup/download").status_code, 302)
+        self._login_as("admin", username="admin", user_id=1)
+        self.assertEqual(self.client.get("/backup/download").status_code, 200)
+
+    # ── 4. دورة حياة العمرة وتقارير الإقفال والفاقد المجمع ───────────────────
+    def test_overhaul_lifecycle_and_loss_reports(self):
+        self.db.add_item("TLS-KLN-AGR-001", "صاروخ جلخ 7 بوصة", "قطعة", 1000.0, "TLS", 2, "A-3", "الفرن")
+        self.db.add_to_main_stock(1, 20, "REC-3", user_id=1)
+        wid = self.db.create_site_warehouse("مصنع بني سويف", "2026-12-01")
+
+        # تحويل 10، إرجاع 4، تالف 2، مفقود 1 -> المتبقي (لم يرجع) = 3
+        self.assertTrue(self.db.transfer(wid, 1, 10, 1000.0, user_id=1)["ok"])
+        self.assertTrue(self.db.record_movement(wid, 1, "RETURNED", 4, 1000.0, user_id=1)["ok"])
+        self.assertTrue(self.db.record_movement(wid, 1, "DAMAGED", 2, 1000.0, user_id=1)["ok"])
+        self.assertTrue(self.db.record_movement(wid, 1, "LOSS", 1, 1000.0, user_id=1)["ok"])
+
+        # التحول إلى CLOSING يمنع تحويلات جديدة لكن يسمح بالإقفال
+        self.assertTrue(self.db.set_warehouse_status(wid, "CLOSING", user_id=1)["ok"])
+        self.assertFalse(self.db.transfer(wid, 1, 1, 1000.0, user_id=1)["ok"])
+
+        # الإقفال النهائي CLOSED يمنع كل الحركات الجديدة
+        self.assertTrue(self.db.set_warehouse_status(wid, "CLOSED", user_id=1)["ok"])
+        self.assertFalse(self.db.record_movement(wid, 1, "RETURNED", 1, 1000.0, user_id=1)["ok"])
+
+        # تقرير الإقفال
+        rep = self.db.get_overhaul_closing_report(wid)
+        self.assertEqual(rep["warehouse"]["status"], "CLOSED")
+        row = rep["items"][0]
+        self.assertEqual(row["transferred_qty"], 10.0)
+        self.assertEqual(row["returned_qty"], 4.0)
+        self.assertEqual(row["damaged_qty"], 2.0)
+        self.assertEqual(row["loss_qty"], 1.0)
+        self.assertEqual(row["unreturned_qty"], 3.0)
+        # الفاقد = تالف (2000) + مفقود (1000) + لم يرجع (3000) = 6000 ج.م
+        self.assertEqual(row["total_loss_value"], 6000.0)
+        self.assertEqual(rep["totals"]["total_loss_value"], 6000.0)
+
+        # تقرير الفاقد المجمع على مستوى العمرة والمصنع والفترة
+        loss_rep = self.db.get_loss_summary_report(factory="مصنع بني سويف")
+        self.assertEqual(len(loss_rep["by_overhaul"]), 1)
+        self.assertEqual(len(loss_rep["by_factory"]), 1)
+        self.assertEqual(loss_rep["grand_totals"]["total_loss_value"], 6000.0)
+
+        # التأكد من عمل شاشة /reports/loss و /factory/<wid>/closing-report
+        self._login_as("manager", username="manager", user_id=2)
+        self.assertEqual(self.client.get("/reports/loss").status_code, 200)
+        self.assertEqual(self.client.get(f"/factory/{wid}/closing-report").status_code, 200)
+
+
+if __name__ == "__main__":
+    unittest.main()

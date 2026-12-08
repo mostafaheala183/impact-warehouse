@@ -862,10 +862,11 @@ def health():
 @app.route("/backup/download")
 @login_required(roles=["admin"])
 def download_backup():
-    if os.path.exists(db.DB):
-        timestamp = datetime.now().strftime("%Y-%m-%d_%H-%M")
+    db_path = os.environ.get("IMPACT_DB_PATH", db.DB)
+    if os.path.exists(db_path):
+        timestamp = db.cairo_now().strftime("%Y-%m-%d_%H-%M")
         return send_file(
-            db.DB,
+            db_path,
             as_attachment=True,
             download_name=f"impact_warehouse_backup_{timestamp}.db",
             mimetype="application/x-sqlite3"

@@ -108,7 +108,7 @@
           </tr>
         </thead>
         <tbody>
-          {% for r in report.items %}
+          {% for r in report['items'] %}
           <tr>
             <td><code>{{ r.code }}</code></td>
             <td class="fw-bold">{{ r.name }}</td>
@@ -130,7 +130,7 @@
           </tr>
           {% endfor %}
         </tbody>
-        {% if report.items and can_view_prices %}
+        {% if report['items'] and can_view_prices %}
         <tfoot>
           <tr class="table-danger fw-bold">
             <td colspan="10" class="text-center">إجمالي قيمة الفاقد للعمرة بالجنيه المصري</td>
