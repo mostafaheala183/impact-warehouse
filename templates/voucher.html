@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8"/>
+<title>إذن حركة مستودعية #{{ mov.id }} – IMPACT WMS</title>
+<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet"/>
+<style>
+  body {
+    font-family: 'Cairo', sans-serif;
+    background: #f8fafc;
+    color: #1e293b;
+    margin: 0;
+    padding: 30px;
+    direction: rtl;
+  }
+  .voucher-card {
+    background: white;
+    max-width: 800px;
+    margin: 0 auto;
+    padding: 40px;
+    border-radius: 12px;
+    box-shadow: 0 4px 20px rgba(0,0,0,0.08);
+    border: 1px solid #e2e8f0;
+  }
+  .header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    border-bottom: 2px solid #1a3a5c;
+    padding-bottom: 20px;
+    margin-bottom: 30px;
+  }
+  .header h2 { margin: 0; color: #1a3a5c; font-weight: 800; font-size: 1.6rem; }
+  .header .badge {
+    background: #1a3a5c;
+    color: #e8a000;
+    padding: 6px 16px;
+    border-radius: 6px;
+    font-weight: 700;
+    font-size: 1rem;
+  }
+  .meta-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 15px;
+    background: #f1f5f9;
+    padding: 20px;
+    border-radius: 8px;
+    margin-bottom: 30px;
+    font-size: 0.95rem;
+  }
+  .table {
+    width: 100%;
+    border-collapse: collapse;
+    margin-bottom: 40px;
+  }
+  .table th, .table td {
+    border: 1px solid #cbd5e1;
+    padding: 12px 14px;
+    text-align: right;
+  }
+  .table th {
+    background: #1a3a5c;
+    color: white;
+    font-weight: 700;
+  }
+  .table td.center { text-align: center; }
+  .table td.cost { text-align: center; font-weight: bold; color: #1a3a5c; }
+  .signatures {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 20px;
+    text-align: center;
+    margin-top: 50px;
+    padding-top: 20px;
+    border-top: 1px dashed #cbd5e1;
+  }
+  .sig-box {
+    padding: 10px;
+  }
+  .sig-line {
+    margin-top: 45px;
+    border-bottom: 1px solid #64748b;
+  }
+  .print-btn-bar {
+    max-width: 800px;
+    margin: 0 auto 20px auto;
+    text-align: left;
+  }
+  .btn-print {
+    background: #1a3a5c;
+    color: white;
+    border: none;
+    padding: 10px 22px;
+    border-radius: 6px;
+    font-family: 'Cairo', sans-serif;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  @media print {
+    body { background: white; padding: 0; }
+    .voucher-card { box-shadow: none; border: none; padding: 20px; }
+    .print-btn-bar { display: none; }
+  }
+</style>
+</head>
+<body>
+
+<div class="print-btn-bar">
+  <button class="btn-print" onclick="window.print()">🖨️ طباعة الإذن / حفظ PDF</button>
+</div>
+
+<div class="voucher-card">
+  <div class="header">
+    <div>
+      <h2>IMPACT WMS</h2>
+      <small style="color: #64748b;">نظام إدارة المستودعات والمصانع</small>
+    </div>
+    <div class="badge">
+      {% if mov.type == 'TRANSFERRED' %}إذن تحويل بضاعة
+      {% elif mov.type == 'RETURNED' %}إذن إرجاع بضاعة
+      {% elif mov.type == 'RECEIVED' %}إذن استلام بضاعة
+      {% elif mov.type == 'CONSUMED' %}إذن صرف / استهلاك
+      {% elif mov.type == 'DAMAGED' %}محضر إتلاف
+      {% elif mov.type == 'LOSS' %}محضر فقد وضياع
+      {% elif mov.type == 'ADJUSTMENT' %}محضر تسوية جردية
+      {% else %}إذن حركة مستودعية{% endif %}
+      #{{ mov.id }}
+    </div>
+  </div>
+
+  <div class="meta-grid">
+    <div><strong>المستودع / الموقع:</strong> {{ mov.warehouse_name }}</div>
+    <div><strong>التاريخ والوقت:</strong> {{ mov.date[:16].replace('T', ' ') }}</div>
+    <div><strong>رقم المرجع / أمر العمل:</strong> {{ mov.ref_no or '—' }}</div>
+    <div><strong>الأوفرهول / المصنع:</strong> {{ mov.factory }} ({{ mov.overhaul_date or 'الرئيسي' }})</div>
+    <div><strong>مكان الرف بالمستودع:</strong> <span style="color:#dc2626; font-weight:bold;">📍 {{ mov.shelf_location or 'غير محدد' }}</span></div>
+    <div><strong>المنطقة بمصنع الأسمنت:</strong> <span>{{ mov.cement_area or 'عام' }}</span></div>
+  </div>
+
+  <table class="table">
+    <thead>
+      <tr>
+        <th>كود الصنف</th>
+        <th>اسم القطعة / الصنف</th>
+        <th>الوحدة</th>
+        <th class="center">الكمية</th>
+        <th class="center">سعر الوحدة</th>
+        <th class="center">القيمة الإجمالية</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>{{ mov.code }}</code></td>
+        <td><strong>{{ mov.item_name }}</strong></td>
+        <td>{{ mov.unit }}</td>
+        <td class="center fs-5">{{ "{:,.2f}".format(mov.qty) }}</td>
+        <td class="center">{{ "{:,.2f}".format(mov.unit_cost) }} ج.م</td>
+        <td class="cost fs-5">{{ "{:,.2f}".format(mov.cost) }} ج.م</td>
+      </tr>
+    </tbody>
+  </table>
+
+  {% if mov.note %}
+  <div style="background: #fffbeb; border: 1px solid #fde68a; padding: 12px 16px; border-radius: 6px; margin-bottom: 25px;">
+    <strong>ملاحظات:</strong> {{ mov.note }}
+  </div>
+  {% endif %}
+
+  <div class="signatures">
+    <div class="sig-box">
+      <strong>أمين المستودع</strong>
+      <div class="sig-line"></div>
+    </div>
+    <div class="sig-box">
+      <strong>المستلم / المنفذ</strong>
+      <div class="sig-line"></div>
+    </div>
+    <div class="sig-box">
+      <strong>اعتماد مدير الموقع</strong>
+      <div class="sig-line"></div>
+    </div>
+  </div>
+</div>
+
+</body>
+</html>

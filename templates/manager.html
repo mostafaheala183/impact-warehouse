@@ -1,0 +1,183 @@
+{% extends "base.html" %}
+{% block title %}لوحة تقارير المدير – IMPACT WMS{% endblock %}
+{% block page_title %}<i class="bi bi-graph-up-arrow me-2"></i>لوحة تقارير المدير العام والتحليلات التنفيذية{% endblock %}
+
+{% block content %}
+<!-- أزرار الإجراءات العلوية للمدير -->
+<div class="d-flex justify-content-between align-items-center mb-4 flex-wrap gap-2">
+  <div>
+    <h5 class="fw-bold mb-0 text-primary">نظرة تنفيذية شاملة على تكاليف المستودعات والمصانع</h5>
+    <small class="text-muted">بيانات دقيقة ومحدثة لحظياً لدعم اتخاذ القرارات الإدارية</small>
+  </div>
+  <a href="{{ url_for('print_executive_report') }}" target="_blank" class="btn btn-primary shadow-sm">
+    <i class="bi bi-printer-fill me-1"></i>طباعة التقرير التنفيذي الرسمي (A4 / PDF)
+  </a>
+</div>
+
+<!-- بطاقات المؤشرات المالية التنفيذية -->
+<div class="row g-3 mb-4">
+  <div class="col-sm-6 col-xl-3">
+    <div class="card kpi-card p-3">
+      <div class="d-flex align-items-center gap-3">
+        <div class="kpi-icon" style="background:#e8f4ff;">
+          <i class="bi bi-safe2-fill" style="color:#4361ee;"></i>
+        </div>
+        <div>
+          <div class="text-muted small">قيمة مخزون المستودع الرئيسي</div>
+          <div class="fs-4 fw-bold" style="color:#4361ee;">{{ "{:,.2f}".format(analytics.main_warehouse_value) }} ج.م</div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="col-sm-6 col-xl-3">
+    <div class="card kpi-card p-3">
+      <div class="d-flex align-items-center gap-3">
+        <div class="kpi-icon" style="background:#f0fff4;">
+          <i class="bi bi-buildings-fill" style="color:#2dc653;"></i>
+        </div>
+        <div>
+          <div class="text-muted small">قيمة المخزون في المواقع</div>
+          <div class="fs-4 fw-bold" style="color:#2dc653;">{{ "{:,.2f}".format(analytics.sites_warehouse_value) }} ج.م</div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="col-sm-6 col-xl-3">
+    <div class="card kpi-card p-3">
+      <div class="d-flex align-items-center gap-3">
+        <div class="kpi-icon" style="background:#fff3cd;">
+          <i class="bi bi-fire" style="color:#e8a000;"></i>
+        </div>
+        <div>
+          <div class="text-muted small">إجمالي التكلفة المستهلكة</div>
+          <div class="fs-4 fw-bold" style="color:#e8a000;">{{ "{:,.2f}".format(analytics.total_consumed_cost) }} ج.م</div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="col-sm-6 col-xl-3">
+    <div class="card kpi-card p-3">
+      <div class="d-flex align-items-center gap-3">
+        <div class="kpi-icon" style="background:#ffeef0;">
+          <i class="bi bi-shield-slash-fill" style="color:#ef233c;"></i>
+        </div>
+        <div>
+          <div class="text-muted small">نسبة التلف والفاقد</div>
+          <div class="fs-4 fw-bold" style="color:#ef233c;">{{ analytics.loss_ratio }}%</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- الرسوم البيانية الإدارية -->
+<div class="row g-4 mb-4">
+  <div class="col-lg-8">
+    <div class="card border-0 shadow-sm h-100">
+      <div class="section-header">
+        <i class="bi bi-bar-chart-fill accent"></i>
+        <strong>مقارنة تكاليف واستثمارات كل مصنع وأوفرهول</strong>
+      </div>
+      <div class="card-body">
+        <canvas id="managerBarChart" height="120"></canvas>
+      </div>
+    </div>
+  </div>
+
+  <div class="col-lg-4">
+    <div class="card border-0 shadow-sm h-100">
+      <div class="section-header">
+        <i class="bi bi-pie-chart-fill accent"></i>
+        <strong>نسب توزيع التكاليف</strong>
+      </div>
+      <div class="card-body d-flex flex-column align-items-center justify-content-center">
+        <canvas id="managerPieChart"></canvas>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- جدول تقرير المصانع والأوفرهول -->
+<div class="card border-0 shadow-sm">
+  <div class="section-header">
+    <i class="bi bi-table accent"></i>
+    <strong>جدول الأداء المالي للمصانع والأوفرهول</strong>
+  </div>
+  <div class="card-body p-0">
+    <div class="table-responsive">
+      <table class="table table-hover mb-0">
+        <thead>
+          <tr>
+            <th>المصنع</th>
+            <th>تاريخ الأوفرهول</th>
+            <th class="text-center" style="color:#4361ee;">إجمالي المحوّل</th>
+            <th class="text-center text-success">المرتجع للرئيسي</th>
+            <th class="text-center text-warning">المستهلك الفعلي</th>
+            <th class="text-center text-danger">التالف</th>
+            <th class="text-center" style="color:#8338ec;">الضائع</th>
+            <th class="text-center fw-bold">صافي تكلفة الأوفرهول</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for f in analytics.factories %}
+          {% set net = f.transferred - f.returned %}
+          <tr>
+            <td class="fw-bold">{{ f.factory }}</td>
+            <td><span class="badge bg-secondary">{{ f.overhaul_date }}</span></td>
+            <td class="text-center fw-semibold" style="color:#4361ee;">{{ "{:,.2f}".format(f.transferred) }} ج.م</td>
+            <td class="text-center text-success">{{ "{:,.2f}".format(f.returned) }} ج.م</td>
+            <td class="text-center text-warning fw-bold">{{ "{:,.2f}".format(f.consumed) }} ج.م</td>
+            <td class="text-center text-danger">{{ "{:,.2f}".format(f.damaged) }} ج.م</td>
+            <td class="text-center" style="color:#8338ec;">{{ "{:,.2f}".format(f.loss) }} ج.م</td>
+            <td class="text-center fw-bold fs-6 text-primary">{{ "{:,.2f}".format(net) }} ج.م</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<script>
+const analyticsData = {{ analytics_json|safe }};
+const factories = analyticsData.factories;
+const labels = factories.map(f => f.factory + ' (' + f.overhaul_date + ')');
+
+new Chart(document.getElementById('managerBarChart'), {
+  type: 'bar',
+  data: {
+    labels: labels,
+    datasets: [
+      { label: 'محوّل', data: factories.map(f => f.transferred), backgroundColor: '#4361ee' },
+      { label: 'مستهلك', data: factories.map(f => f.consumed), backgroundColor: '#ff9f1c' },
+      { label: 'تالف وضائع', data: factories.map(f => f.damaged + f.loss), backgroundColor: '#ef233c' },
+      { label: 'مرتجع', data: factories.map(f => f.returned), backgroundColor: '#2dc653' }
+    ]
+  },
+  options: {
+    responsive: true,
+    plugins: { legend: { position: 'bottom' } },
+    scales: { y: { beginAtZero: true, ticks: { callback: v => v.toLocaleString('ar-EG') } } }
+  }
+});
+
+new Chart(document.getElementById('managerPieChart'), {
+  type: 'doughnut',
+  data: {
+    labels: ['مستهلك', 'تالف', 'ضائع'],
+    datasets: [{
+      data: [
+        analyticsData.total_consumed_cost,
+        analyticsData.total_damaged_cost,
+        analyticsData.total_loss_cost
+      ],
+      backgroundColor: ['#ff9f1c', '#ef233c', '#8338ec']
+    }]
+  },
+  options: {
+    responsive: true,
+    plugins: { legend: { position: 'bottom' } }
+  }
+});
+</script>
+{% endblock %}

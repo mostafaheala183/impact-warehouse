@@ -1,0 +1,240 @@
+{% extends "base.html" %}
+{% block title %}لوحة تحكم الآدمن – IMPACT WMS{% endblock %}
+{% block page_title %}<i class="bi bi-shield-shaded me-2"></i>لوحة تحكم الأدمن (المسؤول العام){% endblock %}
+
+{% block content %}
+<div class="row g-3 mb-4">
+  <div class="col-sm-6 col-xl-3">
+    <div class="card kpi-card p-3">
+      <div class="d-flex align-items-center gap-3">
+        <div class="kpi-icon" style="background:#e8f4ff;">
+          <i class="bi bi-people-fill" style="color:#4361ee;"></i>
+        </div>
+        <div>
+          <div class="text-muted small">المستخدمين المسجلين</div>
+          <div class="fs-3 fw-bold" style="color:#4361ee;">{{ users|length }}</div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="col-sm-6 col-xl-3">
+    <div class="card kpi-card p-3">
+      <div class="d-flex align-items-center gap-3">
+        <div class="kpi-icon" style="background:#f0fff4;">
+          <i class="bi bi-buildings-fill" style="color:#2dc653;"></i>
+        </div>
+        <div>
+          <div class="text-muted small">إجمالي المستودعات</div>
+          <div class="fs-3 fw-bold" style="color:#2dc653;">{{ warehouses|length }}</div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="col-sm-6 col-xl-3">
+    <div class="card kpi-card p-3">
+      <div class="d-flex align-items-center gap-3">
+        <div class="kpi-icon" style="background:#fff3e0;">
+          <i class="bi bi-box2-fill" style="color:#e8a000;"></i>
+        </div>
+        <div>
+          <div class="text-muted small">إجمالي الأصناف</div>
+          <div class="fs-3 fw-bold" style="color:#e8a000;">{{ items|length }}</div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="col-sm-6 col-xl-3">
+    <div class="card kpi-card p-3">
+      <div class="d-flex align-items-center gap-3">
+        <div class="kpi-icon" style="background:#ffeef0;">
+          <i class="bi bi-exclamation-octagon-fill" style="color:#ef233c;"></i>
+        </div>
+        <div>
+          <div class="text-muted small">تنبيهات نقص المخزون</div>
+          <div class="fs-3 fw-bold" style="color:#ef233c;">{{ alerts|length }}</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="row g-4">
+  <!-- إدارة المستخدمين -->
+  <div class="col-lg-8">
+    <div class="card border-0 shadow-sm">
+      <div class="section-header">
+        <i class="bi bi-person-gear accent"></i>
+        <strong>إدارة المستخدمين والصلاحيات</strong>
+        <button class="btn btn-sm btn-warning ms-auto" data-bs-toggle="modal" data-bs-target="#addUserModal">
+          <i class="bi bi-person-plus-fill me-1"></i>إضافة مستخدم جديد
+        </button>
+      </div>
+      <div class="card-body p-0">
+        <div class="table-responsive">
+          <table class="table table-hover mb-0">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>اسم المستخدم</th>
+                <th>الاسم بالكامل</th>
+                <th>الصلاحية / الدور</th>
+                <th>تاريخ الإنشاء</th>
+                <th class="text-center">إجراءات</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for u in users %}
+              <tr>
+                <td>{{ loop.index }}</td>
+                <td><code>{{ u.username }}</code></td>
+                <td class="fw-bold">{{ u.full_name }}</td>
+                <td>
+                  {% if u.role == 'admin' %}
+                    <span class="badge bg-danger">👑 مدير عام (Admin)</span>
+                  {% elif u.role == 'manager' %}
+                    <span class="badge bg-primary">📊 مدير (Manager)</span>
+                  {% else %}
+                    <span class="badge bg-success">📦 أمين مستودع (Storekeeper)</span>
+                  {% endif %}
+                </td>
+                <td class="small text-muted">{{ u.created_at[:10] }}</td>
+                <td class="text-center">
+                  <button class="btn btn-sm btn-outline-secondary" data-bs-toggle="modal" data-bs-target="#passModal" onclick="setPassUserId('{{ u.id }}', '{{ u.username }}')">
+                    <i class="bi bi-key-fill"></i> تغيير كلمة السر
+                  </button>
+                  {% if u.username != 'admin' %}
+                  <a href="{{ url_for('admin_delete_user', uid=u.id) }}" class="btn btn-sm btn-outline-danger" onclick="return confirm('هل أنت متأكد من حذف هذا المستخدم؟')">
+                    <i class="bi bi-trash"></i>
+                  </a>
+                  {% endif %}
+                </td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- أدوات النظام السحابي والنسخ الاحتياطي -->
+  <div class="col-lg-4">
+    <div class="card border-0 shadow-sm mb-4">
+      <div class="section-header">
+        <i class="bi bi-database-fill-gear accent"></i>
+        <strong>إدارة قاعدة البيانات والنظام</strong>
+      </div>
+      <div class="card-body">
+        <p class="small text-muted">يمكنك تحميل نسخة كاملة من قاعدة بياناتك الآن لحفظها على جهازك أو استرجاعها في أي وقت.</p>
+        <a href="{{ url_for('download_backup') }}" class="btn btn-primary w-100 mb-3">
+          <i class="bi bi-cloud-arrow-down-fill me-1"></i>تحميل نسخة احتياطية (.db)
+        </a>
+        <a href="{{ url_for('health') }}" target="_blank" class="btn btn-outline-secondary w-100">
+          <i class="bi bi-heart-pulse-fill me-1"></i>فحص حالة الخادم (Health Check)
+        </a>
+      </div>
+    </div>
+
+    <!-- قائمة المستودعات المسجلة -->
+    <div class="card border-0 shadow-sm">
+      <div class="section-header">
+        <i class="bi bi-buildings accent"></i>
+        <strong>المستودعات والمواقع الحالية</strong>
+      </div>
+      <div class="card-body p-0">
+        <div class="list-group list-group-flush small">
+          {% for w in warehouses %}
+          <div class="list-group-item d-flex align-items-center justify-content-between py-2">
+            <div>
+              <strong>{{ w.factory }}</strong>
+              <div class="text-muted" style="font-size:0.75rem;">{{ w.overhaul_date or 'المستودع الرئيسي' }}</div>
+            </div>
+            <div class="d-flex align-items-center gap-1">
+              <span class="badge {% if w.is_main %}bg-warning text-dark{% else %}bg-primary{% endif %}">
+                {% if w.is_main %}رئيسي{% else %}موقع فرعي{% endif %}
+              </span>
+              {% if not w.is_main %}
+              <a href="{{ url_for('warehouse_delete', wid=w.id) }}"
+                 class="btn btn-sm btn-outline-danger py-0 px-1"
+                 title="حذف هذا الموقع"
+                 onclick="return confirm('⚠️ هل أنت متأكد من حذف مستودع الموقع ({{ w.factory }}) بالكامل؟')">
+                <i class="bi bi-trash"></i>
+              </a>
+              {% endif %}
+            </div>
+          </div>
+          {% endfor %}
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- مودال إضافة مستخدم -->
+<div class="modal fade" id="addUserModal" tabindex="-1">
+  <div class="modal-dialog">
+    <form method="POST" action="{{ url_for('admin_add_user') }}" class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title"><i class="bi bi-person-plus me-2"></i>إضافة مستخدم جديد</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <div class="mb-3">
+          <label class="form-label fw-bold">اسم المستخدم (للدخول)</label>
+          <input type="text" name="username" class="form-control" placeholder="e.g. ahmed123" required/>
+        </div>
+        <div class="mb-3">
+          <label class="form-label fw-bold">الاسم بالكامل</label>
+          <input type="text" name="full_name" class="form-control" placeholder="مثال: أحمد محمود" required/>
+        </div>
+        <div class="mb-3">
+          <label class="form-label fw-bold">كلمة المرور</label>
+          <input type="password" name="password" class="form-control" minlength="6" required/>
+        </div>
+        <div class="mb-3">
+          <label class="form-label fw-bold">الدور والصلاحية</label>
+          <select name="role" class="form-select" required>
+            <option value="storekeeper">📦 أمين مستودع (الجرد، الاستلام، التحويلات، تعديل الكميات)</option>
+            <option value="manager">📊 مدير (التقارير التنفيذية، المؤشرات المالية، التحليلات)</option>
+            <option value="admin">👑 مدير عام / أدمن (كل الصلاحيات + إدارة المستخدمين)</option>
+          </select>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" data-bs-dismiss="modal">إلغاء</button>
+        <button type="submit" class="btn btn-primary">إنشاء المستخدم</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- مودال تغيير كلمة السر -->
+<div class="modal fade" id="passModal" tabindex="-1">
+  <div class="modal-dialog">
+    <form method="POST" action="{{ url_for('admin_update_password') }}" class="modal-content">
+      <input type="hidden" name="user_id" id="passUserId"/>
+      <div class="modal-header">
+        <h5 class="modal-title"><i class="bi bi-key me-2"></i>تغيير كلمة السر لـ <span id="passUsername"></span></h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <div class="mb-3">
+          <label class="form-label fw-bold">كلمة المرور الجديدة</label>
+          <input type="password" name="new_password" class="form-control" minlength="6" required/>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" data-bs-dismiss="modal">إلغاء</button>
+        <button type="submit" class="btn btn-primary">حفظ كلمة المرور</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<script>
+function setPassUserId(id, username) {
+  document.getElementById('passUserId').value = id;
+  document.getElementById('passUsername').textContent = username;
+}
+</script>
+{% endblock %}

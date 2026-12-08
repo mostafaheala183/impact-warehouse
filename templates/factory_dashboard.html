@@ -1,0 +1,563 @@
+{% extends "base.html" %}
+{% block title %}{{ warehouse.factory }} – لوحة التحكم{% endblock %}
+{% block page_title %}
+  <i class="bi bi-building me-2"></i>{{ warehouse.factory }}
+  <small class="text-muted fs-6 fw-normal me-2">{{ warehouse.overhaul_date }}</small>
+{% endblock %}
+
+{% block content %}
+{% set s = dash.summary %}
+
+<!-- ══ دليل الاستخدام السريع ══════════════════════════════════════════════ -->
+<div class="alert alert-light border mb-4 py-2 small">
+  <strong><i class="bi bi-info-circle-fill text-primary me-1"></i>كيفية الاستخدام:</strong>
+  &nbsp;
+  <span class="badge badge-TRANSFERRED text-white">تحويل</span> من المستودع الرئيسي →
+  <span class="badge badge-CONSUMED text-white">استهلاك</span> أثناء العمل →
+  <span class="badge badge-RETURNED text-white">إرجاع</span> الزائد للمستودع الرئيسي
+  &nbsp;|&nbsp;
+  سجّل <span class="badge badge-DAMAGED text-white">تالف</span> أو <span class="badge badge-LOSS text-white">ضائع</span> عند الحاجة
+</div>
+
+<!-- ══ بطاقات المؤشرات ════════════════════════════════════════════════════ -->
+<div class="row g-3 mb-4">
+  {% set kpis = [
+    ('TRANSFERRED', 'arrow-right-circle-fill', '#4361ee', '#e8f4ff', 'إجمالي المحوّل'),
+    ('RETURNED',    'arrow-left-circle-fill',  '#2dc653', '#f0fff4', 'إجمالي المرتجع'),
+    ('CONSUMED',    'fire',                    '#ff9f1c', '#fff8e1', 'إجمالي المستهلك'),
+    ('DAMAGED',     'exclamation-triangle-fill','#ef233c','#fff0f1', 'إجمالي التالف'),
+    ('LOSS',        'dash-circle-fill',         '#8338ec', '#f3eeff', 'إجمالي الضائع'),
+  ] %}
+  {% for key, icon, color, bg, label in kpis %}
+  <div class="col-sm-6 col-xl">
+    <div class="card kpi-card p-3 h-100">
+      <div class="d-flex align-items-start gap-2">
+        <div class="kpi-icon" style="background:{{ bg }}; min-width:46px; height:46px;">
+          <i class="bi bi-{{ icon }}" style="color:{{ color }};"></i>
+        </div>
+        <div>
+          <div class="text-muted" style="font-size:.78rem;">{{ label }}</div>
+          <div class="fw-bold" style="color:{{ color }}; font-size:1rem;">
+            {{ "{:,.2f}".format(s[key].qty) }} وحدة
+          </div>
+          <div class="small" style="color:{{ color }}; opacity:.8;">
+            {{ "{:,.2f}".format(s[key].cost) }} ج.م
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+  {% endfor %}
+</div>
+
+<!-- ══ أزرار العمليات ════════════════════════════════════════════════════ -->
+<div class="card border-0 shadow-sm mb-4 p-3">
+  <div class="d-flex gap-2 flex-wrap align-items-center">
+    <strong class="text-muted small me-2">العمليات:</strong>
+    <button class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#transferModal">
+      <i class="bi bi-arrow-right-circle me-1"></i>تحويل من المستودع الرئيسي
+    </button>
+    <button class="btn btn-success" data-bs-toggle="modal" data-bs-target="#moveModal"
+            onclick="setMoveType('RETURNED')">
+      <i class="bi bi-arrow-left-circle me-1"></i>إرجاع للمستودع الرئيسي
+    </button>
+    <button class="btn btn-warning text-dark" data-bs-toggle="modal" data-bs-target="#moveModal"
+            onclick="setMoveType('CONSUMED')">
+      <i class="bi bi-fire me-1"></i>تسجيل استهلاك
+    </button>
+    <button class="btn btn-danger" data-bs-toggle="modal" data-bs-target="#moveModal"
+            onclick="setMoveType('DAMAGED')">
+      <i class="bi bi-exclamation-triangle me-1"></i>تسجيل تالف
+    </button>
+    <button class="btn btn-secondary" data-bs-toggle="modal" data-bs-target="#moveModal"
+            onclick="setMoveType('LOSS')">
+      <i class="bi bi-dash-circle me-1"></i>تسجيل ضائع
+    </button>
+    <a href="{{ url_for('movement_log', wid=warehouse.id) }}"
+       class="btn btn-outline-primary">
+      <i class="bi bi-clock-history me-1"></i>السجل الكامل
+    </a>
+    {% if not warehouse.is_main %}
+    <button class="btn btn-outline-secondary ms-auto" data-bs-toggle="modal" data-bs-target="#editWhModal" title="تعديل اسم وتاريخ الموقع">
+      <i class="bi bi-pencil-square me-1"></i>تعديل بيانات الموقع
+    </button>
+    <a href="{{ url_for('warehouse_delete', wid=warehouse.id) }}"
+       class="btn btn-outline-danger"
+       title="حذف الموقع بالكامل"
+       onclick="return confirm('⚠️ تحذير: هل أنت متأكد من حذف مستودع الموقع ({{ warehouse.factory }}) بالكامل مع كافة سجلاته وحركاته؟')">
+      <i class="bi bi-trash me-1"></i>حذف الموقع
+    </a>
+    {% endif %}
+  </div>
+</div>
+
+<div class="row g-4 mb-4">
+
+  <!-- ══ المخزون الحالي ══ -->
+  <div class="col-lg-8">
+    <div class="card border-0 shadow-sm h-100">
+      <div class="section-header">
+        <i class="bi bi-boxes accent"></i>
+        <strong>المخزون الحالي – {{ warehouse.factory }}</strong>
+        <span class="badge bg-primary ms-auto">مستودع فرعي</span>
+      </div>
+      <div class="card-body p-0">
+        {% if dash.stock %}
+        <div class="table-responsive">
+          <table class="table table-hover mb-0">
+            <thead>
+              <tr>
+                <th>الكود</th>
+                <th>اسم الصنف</th>
+                <th>مكان الرف</th>
+                <th>الفئة</th>
+                <th>الوحدة</th>
+                <th class="text-center">الكمية الموجودة</th>
+                <th class="text-center">سعر الوحدة</th>
+                <th class="text-center">القيمة الإجمالية</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for item in dash.stock %}
+              <tr>
+                <td><code class="text-primary">{{ item.code }}</code></td>
+                <td class="fw-semibold">{{ item.name }}</td>
+                <td>
+                  {% if item.shelf_location %}
+                    <span class="badge bg-light text-dark border"><i class="bi bi-geo-alt-fill text-danger me-1"></i>{{ item.shelf_location }}</span>
+                  {% else %}
+                    <span class="text-muted small">—</span>
+                  {% endif %}
+                </td>
+                <td><span class="badge bg-secondary">{{ item.category }}</span></td>
+                <td>{{ item.unit }}</td>
+                <td class="text-center {% if item.qty<=0 %}text-danger fw-bold{% endif %}">
+                  {% if item.qty <= 0 %}
+                    <i class="bi bi-exclamation-triangle-fill text-danger"></i>
+                  {% endif %}
+                  {{ "{:,.2f}".format(item.qty) }}
+                </td>
+                <td class="text-center">{{ "{:,.2f}".format(item.unit_cost) }}</td>
+                <td class="text-center fw-bold text-primary">
+                  {{ "{:,.2f}".format(item.total_value) }}
+                </td>
+              </tr>
+              {% endfor %}
+            </tbody>
+            <tfoot>
+              <tr class="table-primary">
+                <th colspan="7" class="text-center">إجمالي قيمة المخزون</th>
+                <th class="text-center fs-6 fw-bold">
+                  {{ "{:,.2f}".format(dash.stock|sum(attribute='total_value')) }} ج.م
+                </th>
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+        {% else %}
+        <div class="text-center text-muted py-5">
+          <i class="bi bi-inbox fs-1 d-block mb-2"></i>
+          لا يوجد مخزون بعد.<br>
+          <small>استخدم زر «تحويل من المستودع الرئيسي» لإضافة أصناف.</small>
+        </div>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+
+  <!-- ══ الرسم البياني الدائري ══ -->
+  <div class="col-lg-4">
+    <div class="card border-0 shadow-sm h-100">
+      <div class="section-header">
+        <i class="bi bi-pie-chart-fill accent"></i>
+        <strong>توزيع التكاليف</strong>
+      </div>
+      <div class="card-body d-flex flex-column align-items-center justify-content-center">
+        <canvas id="donutChart"></canvas>
+        <div class="mt-3 w-100">
+          {% set cost_total = s.TRANSFERRED.cost + s.CONSUMED.cost + s.DAMAGED.cost + s.LOSS.cost %}
+          {% if cost_total > 0 %}
+          <table class="table table-sm mb-0 small">
+            <tr>
+              <td><span style="display:inline-block;width:12px;height:12px;background:#4361ee;border-radius:3px;"></span> محوّل</td>
+              <td class="text-center fw-bold">{{ "{:,.2f}".format(s.TRANSFERRED.cost) }}</td>
+            </tr>
+            <tr>
+              <td><span style="display:inline-block;width:12px;height:12px;background:#ff9f1c;border-radius:3px;"></span> مستهلك</td>
+              <td class="text-center fw-bold">{{ "{:,.2f}".format(s.CONSUMED.cost) }}</td>
+            </tr>
+            <tr>
+              <td><span style="display:inline-block;width:12px;height:12px;background:#ef233c;border-radius:3px;"></span> تالف</td>
+              <td class="text-center fw-bold">{{ "{:,.2f}".format(s.DAMAGED.cost) }}</td>
+            </tr>
+            <tr>
+              <td><span style="display:inline-block;width:12px;height:12px;background:#8338ec;border-radius:3px;"></span> ضائع</td>
+              <td class="text-center fw-bold">{{ "{:,.2f}".format(s.LOSS.cost) }}</td>
+            </tr>
+          </table>
+          {% endif %}
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ══ سجل الحركات الأخيرة ════════════════════════════════════════════════ -->
+<div class="card border-0 shadow-sm mb-4">
+  <div class="section-header">
+    <i class="bi bi-clock-history accent"></i>
+    <strong>آخر الحركات</strong>
+    <a href="{{ url_for('movement_log', wid=warehouse.id) }}"
+       class="btn btn-sm btn-outline-light ms-auto">عرض الكل</a>
+  </div>
+  <div class="card-body p-0">
+    <div class="table-responsive">
+      <table class="table table-hover table-sm mb-0">
+        <thead>
+          <tr>
+            <th>التاريخ</th>
+            <th>النوع</th>
+            <th>الكود</th>
+            <th>الصنف</th>
+            <th class="text-center">الكمية</th>
+            <th class="text-center">سعر الوحدة</th>
+            <th class="text-center">التكلفة الإجمالية</th>
+            <th>رقم المرجع</th>
+            <th>الملاحظة</th>
+            <th class="text-center">الإذن</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% if dash.movements %}
+            {% for m in dash.movements %}
+            <tr>
+              <td class="small text-muted">{{ m.date[:16].replace('T',' ') }}</td>
+              <td>
+                <span class="badge badge-{{ m.type }} text-white">
+                  {% if m.type == 'TRANSFERRED' %}محوّل
+                  {% elif m.type == 'RETURNED' %}مرتجع
+                  {% elif m.type == 'CONSUMED' %}مستهلك
+                  {% elif m.type == 'DAMAGED' %}تالف
+                  {% elif m.type == 'LOSS' %}ضائع
+                  {% elif m.type == 'RECEIVED' %}مستلم
+                  {% elif m.type == 'ADJUSTMENT' %}تسوية جرد
+                  {% else %}{{ m.type }}{% endif %}
+                </span>
+              </td>
+              <td><code>{{ m.code }}</code></td>
+              <td>{{ m.item_name }}</td>
+              <td class="text-center">{{ "{:,.2f}".format(m.qty) }}</td>
+              <td class="text-center">{{ "{:,.2f}".format(m.unit_cost) }}</td>
+              <td class="text-center fw-semibold">{{ "{:,.2f}".format(m.cost) }}</td>
+              <td class="small"><code>{{ m.ref_no or '—' }}</code></td>
+              <td class="small text-muted">{{ m.note or '—' }}</td>
+              <td class="text-center">
+                <a href="{{ url_for('print_voucher', mid=m.id) }}" target="_blank" class="btn btn-sm btn-outline-secondary py-0" title="طباعة الإذن">
+                  <i class="bi bi-printer"></i>
+                </a>
+              </td>
+            </tr>
+            {% endfor %}
+          {% else %}
+          <tr><td colspan="9" class="text-center text-muted py-4">لا توجد حركات بعد.</td></tr>
+          {% endif %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<!-- ══ تقرير التكاليف التفصيلي ════════════════════════════════════════════ -->
+<div class="card border-0 shadow-sm">
+  <div class="section-header">
+    <i class="bi bi-receipt accent"></i>
+    <strong>تقرير التكاليف التفصيلي – حسب الصنف والنوع</strong>
+  </div>
+  <div class="card-body p-0">
+    {% if dash.detail %}
+    <div class="table-responsive">
+      <table class="table table-sm mb-0">
+        <thead>
+          <tr>
+            <th>نوع الحركة</th>
+            <th>الكود</th>
+            <th>اسم الصنف</th>
+            <th>الوحدة</th>
+            <th class="text-center">الكمية الإجمالية</th>
+            <th class="text-center">سعر الوحدة</th>
+            <th class="text-center">التكلفة الإجمالية</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for d in dash.detail %}
+          <tr>
+            <td>
+              <span class="badge badge-{{ d.type }} text-white">
+                {% if d.type == 'TRANSFERRED' %}محوّل
+                {% elif d.type == 'RETURNED' %}مرتجع
+                {% elif d.type == 'CONSUMED' %}مستهلك
+                {% elif d.type == 'DAMAGED' %}تالف
+                {% elif d.type == 'LOSS' %}ضائع
+                {% else %}{{ d.type }}{% endif %}
+              </span>
+            </td>
+            <td><code>{{ d.code }}</code></td>
+            <td class="fw-semibold">{{ d.name }}</td>
+            <td>{{ d.unit }}</td>
+            <td class="text-center">{{ "{:,.2f}".format(d.total_qty) }}</td>
+            <td class="text-center">{{ "{:,.2f}".format(d.unit_cost) }}</td>
+            <td class="text-center fw-bold text-primary">{{ "{:,.2f}".format(d.total_cost) }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+        <tfoot>
+          <tr class="table-warning">
+            <th colspan="6" class="text-center">إجمالي التكاليف (بدون المرتجع)</th>
+            <th class="text-center text-primary fs-6">
+              {{ "{:,.2f}".format(
+                   dash.detail
+                   | selectattr('type', 'ne', 'RETURNED')
+                   | selectattr('type', 'ne', 'RECEIVED')
+                   | sum(attribute='total_cost')
+                 ) }} ج.م
+            </th>
+          </tr>
+        </tfoot>
+      </table>
+    </div>
+    {% else %}
+    <div class="text-center text-muted py-4">لا توجد بيانات تكلفة بعد.</div>
+    {% endif %}
+  </div>
+</div>
+
+<!-- ════════════════════ المودالات ══════════════════════════════════════════ -->
+
+<!-- تحويل من المستودع الرئيسي -->
+<div class="modal fade" id="transferModal" tabindex="-1">
+  <div class="modal-dialog">
+    <form method="POST" action="{{ url_for('transfer') }}" class="modal-content">
+      <input type="hidden" name="site_wid" value="{{ warehouse.id }}"/>
+      <div class="modal-header">
+        <h5 class="modal-title">
+          <i class="bi bi-arrow-right-circle me-2"></i>
+          تحويل من المستودع الرئيسي إلى: {{ warehouse.factory }}
+        </h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <div class="alert alert-info py-2 small">
+          <i class="bi bi-info-circle me-1"></i>
+          يتم الخصم من <strong>المستودع الرئيسي (HQ)</strong> وإضافته لهذا الموقع فقط.
+        </div>
+        <div class="mb-3">
+          <label class="form-label fw-bold">اختر الصنف</label>
+          <select name="item_id" class="form-select" required onchange="updateUnitCost(this,'txUnitCost')">
+            <option value="">– اختر صنفاً –</option>
+            {% for item in items %}
+            <option value="{{ item.id }}" data-cost="{{ item.unit_cost }}">
+              {{ item.code }} – {{ item.name }} ({{ item.unit }})
+            </option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="row g-2">
+          <div class="col">
+            <label class="form-label fw-bold">الكمية</label>
+            <input type="number" name="qty" class="form-control"
+                   min="0.001" step="any" placeholder="0" required/>
+          </div>
+          <div class="col">
+            <label class="form-label fw-bold">سعر الوحدة</label>
+            <input type="number" name="unit_cost" id="txUnitCost" class="form-control"
+                   min="0" step="any" placeholder="0.00" required/>
+          </div>
+        </div>
+        <div class="mb-3 mt-2">
+          <label class="form-label fw-bold">رقم المرجع / أمر الشراء</label>
+          <input type="text" name="ref_no" class="form-control"
+                 placeholder="مثال: PO-2024-001 أو أمر عمل رقم..."/>
+        </div>
+        <div class="mb-0">
+          <label class="form-label fw-bold">ملاحظات</label>
+          <input type="text" name="note" class="form-control"
+                 placeholder="ملاحظة اختيارية..."/>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" data-bs-dismiss="modal">إلغاء</button>
+        <button type="submit" class="btn btn-primary">
+          <i class="bi bi-check-lg me-1"></i>تأكيد التحويل
+        </button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- حركة: مرتجع / مستهلك / تالف / ضائع -->
+<div class="modal fade" id="moveModal" tabindex="-1">
+  <div class="modal-dialog">
+    <form method="POST" action="{{ url_for('movement') }}" class="modal-content">
+      <input type="hidden" name="warehouse_id" value="{{ warehouse.id }}"/>
+      <div class="modal-header" id="moveModalHeader">
+        <h5 class="modal-title" id="moveModalTitle">تسجيل حركة</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <input type="hidden" name="type" id="moveType"/>
+        <div id="moveInfo" class="alert py-2 small mb-3"></div>
+        <div class="mb-3">
+          <label class="form-label fw-bold">اختر الصنف</label>
+          <select name="item_id" class="form-select" required onchange="updateUnitCost(this,'mvUnitCost')">
+            <option value="">– اختر صنفاً –</option>
+            {% for item in items %}
+            <option value="{{ item.id }}" data-cost="{{ item.unit_cost }}">
+              {{ item.code }} – {{ item.name }} ({{ item.unit }})
+            </option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="row g-2">
+          <div class="col">
+            <label class="form-label fw-bold">الكمية</label>
+            <input type="number" name="qty" class="form-control"
+                   min="0.001" step="any" placeholder="0" required/>
+          </div>
+          <div class="col">
+            <label class="form-label fw-bold">سعر الوحدة</label>
+            <input type="number" name="unit_cost" id="mvUnitCost" class="form-control"
+                   min="0" step="any" placeholder="0.00" required/>
+          </div>
+        </div>
+        <div class="mb-3 mt-2">
+          <label class="form-label fw-bold">رقم المرجع / أمر العمل</label>
+          <input type="text" name="ref_no" class="form-control"
+                 placeholder="مثال: WO-101 أو رقم بلاغ..."/>
+        </div>
+        <div class="mb-0">
+          <label class="form-label fw-bold">سبب / ملاحظات</label>
+          <textarea name="note" class="form-control" rows="2"
+                    placeholder="اكتب السبب أو التفاصيل..."></textarea>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" data-bs-dismiss="modal">إلغاء</button>
+        <button type="submit" class="btn btn-primary" id="moveBtnSubmit">حفظ</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+{% endblock %}
+
+{% block scripts %}
+<!-- ══ مودال: تعديل بيانات الموقع ══ -->
+{% if not warehouse.is_main %}
+<div class="modal fade" id="editWhModal" tabindex="-1">
+  <div class="modal-dialog">
+    <form method="POST" action="{{ url_for('warehouse_edit') }}" class="modal-content">
+      <input type="hidden" name="warehouse_id" value="{{ warehouse.id }}"/>
+      <div class="modal-header bg-dark text-white">
+        <h5 class="modal-title"><i class="bi bi-pencil-square me-2"></i>تعديل بيانات الموقع / المصنع</h5>
+        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <div class="mb-3">
+          <label class="form-label fw-bold">اسم المصنع / العميل:</label>
+          <input type="text" name="factory" class="form-control" value="{{ warehouse.factory }}" required/>
+        </div>
+        <div class="mb-3">
+          <label class="form-label fw-bold">تاريخ / عنوان الأوفرهول (العمرة):</label>
+          <input type="text" name="overhaul_date" class="form-control" value="{{ warehouse.overhaul_date }}" placeholder="مثال: يناير 2026 - خط 1" required/>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">إلغاء</button>
+        <button type="submit" class="btn btn-primary"><i class="bi bi-check-lg me-1"></i>حفظ التعديلات</button>
+      </div>
+    </form>
+  </div>
+</div>
+{% endif %}
+
+<script>
+const summaryData = {{ summary_json }};
+
+// رسم دائري
+new Chart(document.getElementById('donutChart'), {
+  type: 'doughnut',
+  data: {
+    labels: ['محوّل','مستهلك','تالف','ضائع'],
+    datasets: [{
+      data: [
+        summaryData.TRANSFERRED?.cost || 0,
+        summaryData.CONSUMED?.cost    || 0,
+        summaryData.DAMAGED?.cost     || 0,
+        summaryData.LOSS?.cost        || 0,
+      ],
+      backgroundColor: ['#4361ee','#ff9f1c','#ef233c','#8338ec'],
+      borderWidth: 2,
+    }]
+  },
+  options: {
+    cutout: '60%',
+    plugins: {
+      legend: { display: false },
+      tooltip: {
+        callbacks: {
+          label: ctx => ` ${ctx.label}: ${ctx.raw.toLocaleString('ar-EG', {minimumFractionDigits:2})}`
+        }
+      }
+    }
+  }
+});
+
+// تحديث سعر الوحدة تلقائياً عند اختيار الصنف
+function updateUnitCost(sel, targetId) {
+  const opt = sel.options[sel.selectedIndex];
+  document.getElementById(targetId).value = opt.dataset.cost || 0;
+}
+
+// إعداد مودال الحركة
+const typeConfig = {
+  RETURNED: {
+    title: 'إرجاع أصناف للمستودع الرئيسي',
+    bg: '#2dc653',
+    info: '<i class="bi bi-arrow-left-circle me-1"></i>ستعود الكمية المحددة إلى <strong>المستودع الرئيسي (HQ)</strong>.',
+    infoClass: 'alert-success',
+    btn: 'تأكيد الإرجاع'
+  },
+  CONSUMED: {
+    title: 'تسجيل استهلاك أصناف',
+    bg: '#ff9f1c',
+    info: '<i class="bi bi-fire me-1"></i>الأصناف المستهلكة تُخصم من مخزون هذا الموقع نهائياً.',
+    infoClass: 'alert-warning',
+    btn: 'تسجيل الاستهلاك'
+  },
+  DAMAGED: {
+    title: 'تسجيل أصناف تالفة',
+    bg: '#ef233c',
+    info: '<i class="bi bi-exclamation-triangle me-1"></i>تُسجَّل في تقرير التلف وتُخصم من المخزون.',
+    infoClass: 'alert-danger',
+    btn: 'تسجيل التلف'
+  },
+  LOSS: {
+    title: 'تسجيل أصناف ضائعة',
+    bg: '#8338ec',
+    info: '<i class="bi bi-dash-circle me-1"></i>تُسجَّل في تقرير الضائع وتُخصم من المخزون.',
+    infoClass: 'alert-secondary',
+    btn: 'تسجيل الضائع'
+  },
+};
+
+function setMoveType(t) {
+  const cfg = typeConfig[t] || {};
+  document.getElementById('moveType').value = t;
+  document.getElementById('moveModalTitle').textContent = cfg.title || t;
+  document.getElementById('moveModalHeader').style.background = cfg.bg || '#1a3a5c';
+  document.getElementById('moveInfo').innerHTML = cfg.info || '';
+  document.getElementById('moveInfo').className = `alert py-2 small mb-3 ${cfg.infoClass||'alert-info'}`;
+  document.getElementById('moveBtnSubmit').textContent = cfg.btn || 'حفظ';
+}
+</script>
+{% endblock %}

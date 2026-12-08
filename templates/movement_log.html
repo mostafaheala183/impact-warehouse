@@ -1,0 +1,152 @@
+{% extends "base.html" %}
+{% block title %}سجل الحركات – نظام المستودعات{% endblock %}
+{% block page_title %}<i class="bi bi-clock-history me-2"></i>سجل جميع الحركات{% endblock %}
+
+{% block content %}
+
+<!-- ══ شريط التصفية ══ -->
+<div class="card border-0 shadow-sm mb-4">
+  <div class="card-body">
+    <strong class="d-block mb-3 text-muted small">
+      <i class="bi bi-funnel-fill me-1"></i>تصفية النتائج:
+    </strong>
+    <form method="GET" class="row g-3 align-items-end">
+      <div class="col-md-3">
+        <label class="form-label small fw-bold">المستودع</label>
+        <select name="wid" class="form-select form-select-sm">
+          <option value="">كل المستودعات</option>
+          {% for w in warehouses %}
+          <option value="{{ w.id }}"
+                  {% if filters.wid|string == w.id|string %}selected{% endif %}>
+            {{ w.name }}
+          </option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="col-md-2">
+        <label class="form-label small fw-bold">نوع الحركة</label>
+        <select name="type" class="form-select form-select-sm">
+          <option value="">كل الأنواع</option>
+          <option {% if filters.type=='TRANSFERRED' %}selected{% endif %}>TRANSFERRED</option>
+          <option {% if filters.type=='RETURNED' %}selected{% endif %}>RETURNED</option>
+          <option {% if filters.type=='CONSUMED' %}selected{% endif %}>CONSUMED</option>
+          <option {% if filters.type=='DAMAGED' %}selected{% endif %}>DAMAGED</option>
+          <option {% if filters.type=='LOSS' %}selected{% endif %}>LOSS</option>
+          <option {% if filters.type=='RECEIVED' %}selected{% endif %}>RECEIVED</option>
+        </select>
+      </div>
+      <div class="col-md-2">
+        <label class="form-label small fw-bold">من تاريخ</label>
+        <input type="date" name="from" class="form-control form-control-sm"
+               value="{{ filters.from or '' }}"/>
+      </div>
+      <div class="col-md-2">
+        <label class="form-label small fw-bold">إلى تاريخ</label>
+        <input type="date" name="to" class="form-control form-control-sm"
+               value="{{ filters.to or '' }}"/>
+      </div>
+      <div class="col-auto">
+        <button type="submit" class="btn btn-primary btn-sm">
+          <i class="bi bi-search me-1"></i>بحث
+        </button>
+        <a href="{{ url_for('movement_log') }}" class="btn btn-secondary btn-sm me-1">
+          <i class="bi bi-x"></i> إعادة تعيين
+        </a>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- ══ جدول السجل ══ -->
+<div class="card border-0 shadow-sm">
+  <div class="section-header">
+    <i class="bi bi-list-ul accent"></i>
+    <strong>سجل الحركات</strong>
+    <span class="badge bg-warning text-dark ms-auto">{{ logs|length }} سجل</span>
+  </div>
+  <div class="card-body p-0">
+    <div class="table-responsive">
+      <table class="table table-hover table-sm mb-0">
+        <thead>
+          <tr>
+            <th>#</th>
+            <th>التاريخ والوقت</th>
+            <th>نوع الحركة</th>
+            <th>المصنع</th>
+            <th>المستودع</th>
+            <th>الكود</th>
+            <th>اسم الصنف</th>
+            <th>الوحدة</th>
+            <th class="text-center">الكمية</th>
+            <th class="text-center">سعر الوحدة</th>
+            <th class="text-center">التكلفة الإجمالية</th>
+            <th>رقم المرجع</th>
+            <th>الملاحظة</th>
+            <th class="text-center">إذن الحركة</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% if logs %}
+            {% for log in logs %}
+            <tr>
+              <td class="text-muted">{{ loop.index }}</td>
+              <td class="small">{{ log.date[:16].replace('T',' ') }}</td>
+              <td>
+                <span class="badge badge-{{ log.type }} text-white">
+                  {% if log.type == 'TRANSFERRED' %}محوّل
+                  {% elif log.type == 'RETURNED' %}مرتجع
+                  {% elif log.type == 'CONSUMED' %}مستهلك
+                  {% elif log.type == 'DAMAGED' %}تالف
+                  {% elif log.type == 'LOSS' %}ضائع
+                  {% elif log.type == 'RECEIVED' %}مستلم
+                  {% elif log.type == 'ADJUSTMENT' %}تسوية جرد
+                  {% else %}{{ log.type }}{% endif %}
+                </span>
+              </td>
+              <td class="small fw-bold">{{ log.factory }}</td>
+              <td class="small text-muted"
+                  style="max-width:160px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;"
+                  title="{{ log.warehouse_name }}">
+                {{ log.warehouse_name }}
+              </td>
+              <td><code class="text-primary">{{ log.code }}</code></td>
+              <td>{{ log.item_name }}</td>
+              <td>{{ log.unit }}</td>
+              <td class="text-center fw-semibold">{{ "{:,.2f}".format(log.qty) }}</td>
+              <td class="text-center">{{ "{:,.2f}".format(log.unit_cost) }}</td>
+              <td class="text-center fw-bold text-primary">{{ "{:,.2f}".format(log.cost) }}</td>
+              <td class="small"><code>{{ log.ref_no or '—' }}</code></td>
+              <td class="small text-muted">{{ log.note or '—' }}</td>
+              <td class="text-center">
+                <a href="{{ url_for('print_voucher', mid=log.id) }}" target="_blank" class="btn btn-sm btn-outline-secondary py-0" title="طباعة الإذن">
+                  <i class="bi bi-printer"></i> إذن
+                </a>
+              </td>
+            </tr>
+            {% endfor %}
+          {% else %}
+          <tr>
+            <td colspan="13" class="text-center text-muted py-5">
+              <i class="bi bi-inbox fs-1 d-block mb-2"></i>
+              لا توجد حركات مطابقة للبحث.
+            </td>
+          </tr>
+          {% endif %}
+        </tbody>
+        {% if logs %}
+        <tfoot>
+          <tr class="table-warning fw-bold">
+            <td colspan="10" class="text-center">إجمالي التكلفة (النتائج الحالية)</td>
+            <td class="text-center text-primary fs-6">
+              {{ "{:,.2f}".format(logs|sum(attribute='cost')) }} ج.م
+            </td>
+            <td colspan="2"></td>
+          </tr>
+        </tfoot>
+        {% endif %}
+      </table>
+    </div>
+  </div>
+</div>
+
+{% endblock %}

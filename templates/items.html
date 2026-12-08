@@ -1,0 +1,451 @@
+{% extends "base.html" %}
+{% block title %}الأصناف والمخزون – نظام المستودعات{% endblock %}
+{% block page_title %}<i class="bi bi-box2-fill me-2"></i>إدارة الأصناف والأكواد ومواقع الرفوف{% endblock %}
+
+{% block content %}
+
+<!-- شريط تعريفي لنظام التكويد لمصانع الأسمنت -->
+<div class="card border-0 mb-4 shadow-sm" style="background: linear-gradient(135deg, #1a3a5c, #0a192f); color: white; border-radius: 12px;">
+  <div class="card-body p-3">
+    <div class="d-flex align-items-center justify-content-between flex-wrap gap-2">
+      <div class="d-flex align-items-center gap-3">
+        <div class="kpi-icon" style="background: rgba(232, 160, 0, 0.2); color: var(--accent);">
+          <i class="bi bi-qr-code fs-3"></i>
+        </div>
+        <div>
+          <h6 class="fw-bold mb-1" style="color: var(--accent);">نظام التكويد الذكي لمصانع الأسمنت والـ Overhaul</h6>
+          <small class="text-white-50">تكويد القطع والعدد (صاروخ، دريل، فلاتر، سيور) تلقائياً مع ربطها بمنطقة المصنع ومكان الرف بالمستودع.</small>
+        </div>
+      </div>
+      <button class="btn btn-warning fw-bold text-dark shadow-sm" data-bs-toggle="modal" data-bs-target="#addItemModal">
+        <i class="bi bi-plus-circle-fill me-1"></i>تكويد وإضافة قطعة جديدة
+      </button>
+    </div>
+  </div>
+</div>
+
+<div class="d-flex gap-2 mb-4 flex-wrap">
+  <button class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#addItemModal">
+    <i class="bi bi-plus-lg me-1"></i>إضافة صنف جديد
+  </button>
+  <button class="btn btn-success" data-bs-toggle="modal" data-bs-target="#receiveModal">
+    <i class="bi bi-box-arrow-in-down me-1"></i>استلام بضاعة في المستودع الرئيسي
+  </button>
+</div>
+
+<div class="card border-0 shadow-sm">
+  <div class="section-header">
+    <i class="bi bi-table accent"></i>
+    <strong>جميع الأصناف – مخزون المستودع الرئيسي ومواقع التخزين</strong>
+    <span class="badge bg-warning text-dark ms-auto">IMPACT HQ</span>
+  </div>
+  <div class="card-body p-0">
+    <div class="table-responsive">
+      <table class="table table-hover align-middle mb-0">
+        <thead>
+          <tr>
+            <th>#</th>
+            <th>كود القطعة</th>
+            <th>اسم القطعة / الصنف</th>
+            <th>التصنيف</th>
+            <th>المنطقة بمصنع الأسمنت</th>
+            <th><i class="bi bi-geo-alt-fill text-danger me-1"></i>مكان الرف / التخزين</th>
+            <th>الوحدة</th>
+            <th class="text-center">سعر الوحدة</th>
+            <th class="text-center">الرصيد الرئيسي</th>
+            <th class="text-center">القيمة الإجمالية</th>
+            <th class="text-center" style="width: 220px;">التحكم والتعديل</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for s in main_stock %}
+          <tr>
+            <td class="text-muted">{{ loop.index }}</td>
+            <td><code class="text-primary fs-6">{{ s.code }}</code></td>
+            <td class="fw-bold">{{ s.name }}</td>
+            <td><span class="badge bg-secondary">{{ s.category }}</span></td>
+            <td><span class="badge bg-info text-dark">{{ s.cement_area or 'عام' }}</span></td>
+            <td>
+              {% if s.shelf_location %}
+                <span class="badge bg-light text-dark border"><i class="bi bi-geo-alt-fill text-danger me-1"></i>{{ s.shelf_location }}</span>
+              {% else %}
+                <span class="text-muted small">لم يحدد</span>
+              {% endif %}
+            </td>
+            <td>{{ s.unit }}</td>
+            <td class="text-center">{{ "{:,.2f}".format(s.unit_cost) }} ج.م</td>
+            <td class="text-center {% if s.qty<=0 %}text-danger fw-bold{% endif %}">
+              {% if s.qty <= 0 %}
+              <i class="bi bi-exclamation-triangle-fill text-danger me-1"></i>نافد
+              {% else %}
+              {{ "{:,.2f}".format(s.qty) }}
+              {% endif %}
+            </td>
+            <td class="text-center fw-bold text-primary">{{ "{:,.2f}".format(s.total_value) }} ج.م</td>
+            <td class="text-center">
+              <!-- زر التعديل الشامل -->
+              <button class="btn btn-sm btn-outline-primary py-0 px-2" title="تعديل بيانات الصنف ومكانه"
+                      data-bs-toggle="modal" data-bs-target="#editItemPageModal"
+                      onclick="openItemEdit('{{ s.id }}', '{{ s.code }}', '{{ s.name }}', '{{ s.unit }}', '{{ s.unit_cost }}', '{{ s.category }}', '{{ s.min_alert_qty }}', '{{ s.shelf_location }}', '{{ s.cement_area }}')">
+                <i class="bi bi-pencil-square"></i> تعديل
+              </button>
+
+              <!-- زر تعديل الرصيد المباشر -->
+              <button class="btn btn-sm btn-outline-warning text-dark py-0 px-2" title="تعديل الكمية مباشرة (زيادة أو إنقاص)"
+                      data-bs-toggle="modal" data-bs-target="#setQtyModal"
+                      onclick="openSetQty('{{ s.id }}', '{{ s.name }}', '{{ s.qty }}', '{{ s.unit }}')">
+                <i class="bi bi-hash"></i> الرصيد
+              </button>
+
+              <!-- زر الحذف النهائي -->
+              <a href="{{ url_for('items_delete', iid=s.id) }}" class="btn btn-sm btn-outline-danger py-0 px-2"
+                 title="حذف الصنف نهائياً"
+                 onclick="return confirm('⚠️ تحذير: هل أنت متأكد من حذف الصنف ({{ s.name }}) نهائياً من المستودع؟')">
+                <i class="bi bi-trash"></i>
+              </a>
+            </td>
+          </tr>
+          {% else %}
+          <tr>
+            <td colspan="11" class="text-center text-muted py-5">
+              <i class="bi bi-inbox fs-1 d-block mb-2"></i>
+              لم تُضف أي أصناف بعد. اضغط «إضافة صنف جديد» للبدء.
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+        {% if main_stock %}
+        <tfoot>
+          <tr class="table-warning">
+            <th colspan="9" class="text-center fw-bold">إجمالي قيمة المستودع الرئيسي</th>
+            <th class="text-center text-primary fs-6 fw-bold">
+              {{ "{:,.2f}".format(main_stock|sum(attribute='total_value')) }} ج.م
+            </th>
+            <th></th>
+          </tr>
+        </tfoot>
+        {% endif %}
+      </table>
+    </div>
+  </div>
+</div>
+
+<!-- ══ مودال: تكويد وإضافة صنف ذكي مع مكان الرف ══ -->
+<div class="modal fade" id="addItemModal" tabindex="-1">
+  <div class="modal-dialog modal-lg">
+    <form method="POST" action="{{ url_for('add_item') }}" class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title"><i class="bi bi-qr-code me-2"></i>تكويد وإضافة صنف جديد (مصانع الأسمنت)</h5>
+        <button class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body row g-3">
+        
+        <!-- مولد الكود الذكي -->
+        <div class="col-12">
+          <div class="card bg-light border p-3">
+            <div class="d-flex align-items-center justify-content-between mb-2">
+              <strong class="text-primary"><i class="bi bi-lightning-charge-fill me-1"></i>مولّد الأكواد التلقائي (منظومة عِدد ومعدات الأسمنت):</strong>
+              <button type="button" class="btn btn-sm btn-outline-primary" onclick="generateCementCode()">
+                ⚡ توليد كود جديد
+              </button>
+            </div>
+            <div class="row g-2">
+              <div class="col-md-4">
+                <label class="form-label small fw-bold">1. القسم / نوع العِدة</label>
+                <select id="genCat" class="form-select form-select-sm" onchange="generateCementCode()">
+                  <option value="TLS">TLS - عِدد وأدوات كهربائية (صاروخ/دريل)</option>
+                  <option value="CON">CON - مستهلكات (أسطوانات صاروخ/شحم)</option>
+                  <option value="MEC">MEC - قطع ميكانيكية (رولمان بلي/سيور)</option>
+                  <option value="ELE">ELE - كهرباء وتحكم (كابلات/قواطع)</option>
+                  <option value="HYD">HYD - هيدروليك ونيوماتيك (خراطيم/بلوف)</option>
+                  <option value="SAF">SAF - أمن صناعي (خوذ/كمامات أسمنت)</option>
+                  <option value="WLD">WLD - لحام وحدادة (بنس/أقطاب)</option>
+                </select>
+              </div>
+              <div class="col-md-4">
+                <label class="form-label small fw-bold">2. منطقة مصنع الأسمنت</label>
+                <select id="genArea" class="form-select form-select-sm" onchange="generateCementCode()">
+                  <option value="GEN">GEN - عام لجميع الخطوط والمعدات</option>
+                  <option value="MIL">MIL - طواحين الأسمنت وطواحين الخام</option>
+                  <option value="KLN">KLN - منطقة الفرن والمبرد (Kiln/Cooler)</option>
+                  <option value="CRS">CRS - الكسارات واستقبال الحجر</option>
+                  <option value="FLT">FLT - فلاتر الأتربة والسيلوهات</option>
+                  <option value="PKR">PKR - محطة التعبئة والشحن</option>
+                </select>
+              </div>
+              <div class="col-md-4">
+                <label class="form-label small fw-bold">3. نوع الأداة الشائعة</label>
+                <select id="genTool" class="form-select form-select-sm" onchange="generateCementCode()">
+                  <option value="AGR">AGR - صاروخ جلخ وقطعية (Angle Grinder)</option>
+                  <option value="DSC">DSC - أسطوانة قطعية/جلخ (Discs)</option>
+                  <option value="DRL">DRL - دريل / شنيور / هيلتي تكسير</option>
+                  <option value="BRG">BRG - رولمان بلي (Bearings)</option>
+                  <option value="BLT">BLT - سيور ناقلة وكتاين (Belts)</option>
+                  <option value="WRE">WRE - عِدد ربط ومفاتيح (Wrenches)</option>
+                  <option value="CBL">CBL - كابلات ووصلات (Cables)</option>
+                  <option value="FLT">FLT - عناصر فلترة وزيوت (Filters)</option>
+                </select>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- كود الصنف الناتج -->
+        <div class="col-md-6">
+          <label class="form-label fw-bold">كود الصنف النهائي <span class="text-danger">*</span></label>
+          <div class="input-group">
+            <span class="input-group-text"><i class="bi bi-upc"></i></span>
+            <input type="text" name="code" id="itemCodeInput" class="form-control fw-bold text-primary"
+                   placeholder="مثال: TLS-GEN-AGR-001" required/>
+          </div>
+          <div class="form-text">تم توليد الكود تلقائياً ويمكنك التعديل عليه يدوياً إذا رغبت.</div>
+        </div>
+
+        <div class="col-md-6">
+          <label class="form-label fw-bold">الفئة / القسم</label>
+          <input type="text" name="category" id="itemCategoryInput" class="form-control" value="عِدد وأدوات كهربائية" required/>
+        </div>
+
+        <div class="col-12">
+          <label class="form-label fw-bold">اسم الصنف والمواصفات <span class="text-danger">*</span></label>
+          <input type="text" name="name" class="form-control"
+                 placeholder="مثال: صاروخ جلخ 9 بوصة بوش 2400 واط - مفتاح أمان" required/>
+        </div>
+
+        <!-- مكان الرف والتخزين -->
+        <div class="col-md-6">
+          <label class="form-label fw-bold text-danger">
+            <i class="bi bi-geo-alt-fill me-1"></i>مكان الرف / موقع التخزين بالمستودع <span class="text-danger">*</span>
+          </label>
+          <input type="text" name="shelf_location" id="shelfLocationInput" class="form-control fw-bold"
+                 placeholder="مثال: ممر A - رف 2 - درج 04" list="shelfSuggestions" required/>
+          <datalist id="shelfSuggestions">
+            <option value="ممر A - رف 1">
+            <option value="ممر A - رف 2">
+            <option value="ممر B - رف 1 (عِدد كهربائية)">
+            <option value="ممر B - رف 3 (أسطوانات)">
+            <option value="دولاب العِدد الخاصة - درج 2">
+            <option value="مستودع الموقع - كونتينر 1 - رف A">
+          </datalist>
+          <div class="form-text">يسهل على أمين المخزن والمهندس الوصول للصنف فوراً.</div>
+        </div>
+
+        <div class="col-md-6">
+          <label class="form-label fw-bold">المنطقة بمصنع الأسمنت</label>
+          <input type="text" name="cement_area" id="cementAreaInput" class="form-control" value="عام لكل الخطوط"/>
+        </div>
+
+        <div class="col-4">
+          <label class="form-label fw-bold">وحدة القياس <span class="text-danger">*</span></label>
+          <input type="text" name="unit" class="form-control" placeholder="قطعة / طقم / متر..." value="قطعة" required/>
+        </div>
+        <div class="col-4">
+          <label class="form-label fw-bold">سعر الوحدة (ج.م)</label>
+          <input type="number" name="unit_cost" class="form-control" value="0" min="0" step="any" placeholder="0.00"/>
+        </div>
+        <div class="col-4">
+          <label class="form-label fw-bold">حد أدنى للتنبيه</label>
+          <input type="number" name="min_alert_qty" class="form-control" value="5" min="0" step="any"/>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" data-bs-dismiss="modal">إلغاء</button>
+        <button type="submit" class="btn btn-primary">
+          <i class="bi bi-check-lg me-1"></i>حفظ وإضافة الصنف
+        </button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- ══ مودال: استلام بضاعة ══ -->
+<div class="modal fade" id="receiveModal" tabindex="-1">
+  <div class="modal-dialog">
+    <form method="POST" action="{{ url_for('receive_stock') }}" class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title">
+          <i class="bi bi-box-arrow-in-down me-2"></i>استلام بضاعة في المستودع الرئيسي
+        </h5>
+        <button class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <div class="mb-3">
+          <label class="form-label fw-bold">اختر الصنف *</label>
+          <select name="item_id" class="form-select" required>
+            <option value="">– اختر صنفاً –</option>
+            {% for item in items %}
+            <option value="{{ item.id }}">
+              {{ item.code }} – {{ item.name }} ({{ item.unit }}) [مكان: {{ item.shelf_location or 'غير محدد' }}]
+            </option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="mb-3">
+          <label class="form-label fw-bold">الكمية المستلمة *</label>
+          <input type="number" name="qty" class="form-control" min="0.001" step="any" placeholder="0" required/>
+        </div>
+        <div class="mb-3">
+          <label class="form-label fw-bold">رقم الفاتورة / أمر التوريد:</label>
+          <input type="text" name="ref_no" class="form-control" placeholder="REC-2026-001"/>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" data-bs-dismiss="modal">إلغاء</button>
+        <button type="submit" class="btn btn-success">تأكيد الاستلام</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- ══ مودال: تعديل الصنف الشامل ══ -->
+<div class="modal fade" id="editItemPageModal" tabindex="-1">
+  <div class="modal-dialog modal-lg">
+    <form method="POST" action="{{ url_for('items_edit') }}" class="modal-content">
+      <input type="hidden" name="item_id" id="editItemPageId"/>
+      <div class="modal-header bg-primary text-white">
+        <h5 class="modal-title"><i class="bi bi-pencil-square me-2"></i>تعديل بيانات الصنف ومكانه بالرف</h5>
+        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body row g-3">
+        <div class="col-md-6">
+          <label class="form-label fw-bold">كود القطعة <span class="text-danger">*</span></label>
+          <input type="text" name="code" id="editItemPageCode" class="form-control fw-bold" required/>
+        </div>
+        <div class="col-md-6">
+          <label class="form-label fw-bold">الفئة / التصنيف</label>
+          <input type="text" name="category" id="editItemPageCategory" class="form-control"/>
+        </div>
+        <div class="col-12">
+          <label class="form-label fw-bold">اسم القطعة والمواصفات <span class="text-danger">*</span></label>
+          <input type="text" name="name" id="editItemPageName" class="form-control" required/>
+        </div>
+        <div class="col-md-6">
+          <label class="form-label fw-bold text-danger"><i class="bi bi-geo-alt-fill me-1"></i>مكان الرف / موقع التخزين</label>
+          <input type="text" name="shelf_location" id="editItemPageShelf" class="form-control fw-bold" placeholder="مثال: ممر A - رف 2"/>
+        </div>
+        <div class="col-md-6">
+          <label class="form-label fw-bold">المنطقة بمصنع الأسمنت</label>
+          <input type="text" name="cement_area" id="editItemPageArea" class="form-control"/>
+        </div>
+        <div class="col-4">
+          <label class="form-label fw-bold">الوحدة</label>
+          <input type="text" name="unit" id="editItemPageUnit" class="form-control" required/>
+        </div>
+        <div class="col-4">
+          <label class="form-label fw-bold">سعر الوحدة (ج.م)</label>
+          <input type="number" step="any" min="0" name="unit_cost" id="editItemPageCost" class="form-control" required/>
+        </div>
+        <div class="col-4">
+          <label class="form-label fw-bold">حد التنبيه للطلب</label>
+          <input type="number" step="any" min="0" name="min_alert_qty" id="editItemPageAlert" class="form-control" required/>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" data-bs-dismiss="modal">إلغاء</button>
+        <button type="submit" class="btn btn-primary"><i class="bi bi-check-lg me-1"></i>حفظ التعديلات</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- ══ مودال: تعديل / زيادة / إنقاص الرصيد مباشرة ══ -->
+<div class="modal fade" id="setQtyModal" tabindex="-1">
+  <div class="modal-dialog">
+    <form method="POST" action="{{ url_for('items_set_qty') }}" class="modal-content">
+      <input type="hidden" name="item_id" id="setQtyItemId"/>
+      <div class="modal-header bg-warning text-dark">
+        <h5 class="modal-title fw-bold"><i class="bi bi-hash me-2"></i>تعديل رصيد: <span id="setQtyItemName"></span></h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <div class="alert alert-info py-2 small mb-3">
+          يمكنك هنا تعديل رصيد الصنف في المستودع الرئيسي فوراً (زيادة، إنقاص، أو تصفير الرصيد).
+        </div>
+        <div class="mb-3">
+          <label class="form-label fw-bold">الرصيد الحالي:</label>
+          <div class="fs-5 fw-bold text-muted"><span id="setQtyOld"></span> <span id="setQtyUnit"></span></div>
+        </div>
+        <div class="mb-3">
+          <label class="form-label fw-bold text-primary">الرصيد الجديد المطلوب اعتماده:</label>
+          <input type="number" step="any" min="0" name="new_qty" id="setQtyNew" class="form-control form-control-lg fw-bold" required/>
+        </div>
+        <div class="mb-0">
+          <label class="form-label fw-bold">سبب التعديل / ملاحظة:</label>
+          <input type="text" name="note" class="form-control" placeholder="مثال: إضافة كمية واردة، تسوية رصيد، إلغاء عهدة..."/>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" data-bs-dismiss="modal">إلغاء</button>
+        <button type="submit" class="btn btn-warning fw-bold">اعتماد الرصيد الجديد</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<script>
+function openItemEdit(id, code, name, unit, cost, category, minAlert, shelfLoc, cementArea) {
+  document.getElementById('editItemPageId').value = id;
+  document.getElementById('editItemPageCode').value = code;
+  document.getElementById('editItemPageName').value = name;
+  document.getElementById('editItemPageUnit').value = unit;
+  document.getElementById('editItemPageCost').value = cost;
+  document.getElementById('editItemPageCategory').value = category;
+  document.getElementById('editItemPageAlert').value = minAlert;
+  document.getElementById('editItemPageShelf').value = shelfLoc || '';
+  document.getElementById('editItemPageArea').value = cementArea || 'عام لكل الخطوط';
+}
+
+function openSetQty(id, name, qty, unit) {
+  document.getElementById('setQtyItemId').value = id;
+  document.getElementById('setQtyItemName').textContent = name;
+  document.getElementById('setQtyOld').textContent = qty;
+  document.getElementById('setQtyUnit').textContent = unit;
+  document.getElementById('setQtyNew').value = qty;
+}
+
+function generateCementCode() {
+  const cat = document.getElementById('genCat').value;
+  const area = document.getElementById('genArea').value;
+  const tool = document.getElementById('genTool').value;
+  
+  // تحديث حقل الفئة تلقائياً
+  const catTexts = {
+    'TLS': 'عِدد وأدوات كهربائية وتشغيل',
+    'CON': 'مستهلكات ومهمات',
+    'MEC': 'قطع غيار ميكانيكية',
+    'ELE': 'قطع كهربائية وتحكم',
+    'HYD': 'هيدروليك ونيوماتيك',
+    'SAF': 'مهمات سلامة وأمن صناعي',
+    'WLD': 'معدات ومهمات لحام'
+  };
+  const areaTexts = {
+    'GEN': 'عام لكل الخطوط والمعدات',
+    'MIL': 'طواحين الأسمنت والخام',
+    'KLN': 'منطقة الفرن والمبرد',
+    'CRS': 'الكسارات واستقبال الحجر',
+    'FLT': 'فلاتر الأتربة والسيلوهات',
+    'PKR': 'محطة التعبئة والشحن'
+  };
+  
+  document.getElementById('itemCategoryInput').value = catTexts[cat] || cat;
+  document.getElementById('cementAreaInput').value = areaTexts[area] || area;
+
+  // جلب الكود من السيرفر بالتسلسل الصحيح
+  fetch(`/api/generate-code?cat=${cat}&area=${area}&tool=${tool}`)
+    .then(r => r.json())
+    .then(data => {
+      document.getElementById('itemCodeInput').value = data.code;
+    })
+    .catch(() => {
+      document.getElementById('itemCodeInput').value = `${cat}-${area}-${tool}-001`;
+    });
+}
+
+// توليد أولي عند فتح المودال
+document.getElementById('addItemModal').addEventListener('shown.bs.modal', function () {
+  if (!document.getElementById('itemCodeInput').value) {
+    generateCementCode();
+  }
+});
+</script>
+{% endblock %}

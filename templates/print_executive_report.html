@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8"/>
+<title>التقرير التنفيذي الشامل – IMPACT WMS</title>
+<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet"/>
+<style>
+  body {
+    font-family: 'Cairo', sans-serif;
+    background: #f8fafc;
+    color: #0f172a;
+    padding: 30px;
+    direction: rtl;
+  }
+  .report-page {
+    background: white;
+    max-width: 900px;
+    margin: 0 auto;
+    padding: 40px;
+    border-radius: 12px;
+    box-shadow: 0 4px 20px rgba(0,0,0,0.06);
+    border: 1px solid #e2e8f0;
+  }
+  .header {
+    border-bottom: 3px solid #1a3a5c;
+    padding-bottom: 20px;
+    margin-bottom: 25px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .header h1 { margin: 0; color: #1a3a5c; font-size: 1.8rem; font-weight: 800; }
+  .grid-cards {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 15px;
+    margin-bottom: 30px;
+  }
+  .card-box {
+    background: #f1f5f9;
+    padding: 15px;
+    border-radius: 8px;
+    border-right: 4px solid #1a3a5c;
+  }
+  .card-box .title { font-size: 0.85rem; color: #64748b; font-weight: bold; }
+  .card-box .val { font-size: 1.25rem; color: #1a3a5c; font-weight: 800; margin-top: 5px; }
+  .table {
+    width: 100%;
+    border-collapse: collapse;
+    margin-bottom: 30px;
+  }
+  .table th, .table td {
+    border: 1px solid #cbd5e1;
+    padding: 10px 12px;
+    text-align: right;
+    font-size: 0.9rem;
+  }
+  .table th { background: #1a3a5c; color: white; }
+  .table td.center { text-align: center; }
+  .table td.num { text-align: center; font-weight: bold; }
+  .btn-print {
+    background: #1a3a5c;
+    color: white;
+    padding: 10px 24px;
+    border: none;
+    border-radius: 6px;
+    font-weight: bold;
+    cursor: pointer;
+    font-family: 'Cairo', sans-serif;
+  }
+  @media print {
+    body { background: white; padding: 0; }
+    .report-page { border: none; box-shadow: none; padding: 10px; max-width: 100%; }
+    .no-print { display: none; }
+  }
+</style>
+</head>
+<body>
+
+<div class="no-print" style="max-width: 900px; margin: 0 auto 20px auto; text-align: left;">
+  <button class="btn-print" onclick="window.print()">🖨️ طباعة التقرير / حفظ PDF</button>
+</div>
+
+<div class="report-page">
+  <div class="header">
+    <div>
+      <h1>IMPACT WMS</h1>
+      <div style="color: #64748b; font-size: 0.95rem;">التقرير التنفيذي لأداء المستودعات وتكاليف الأوفرهول</div>
+    </div>
+    <div style="text-align: left; font-size: 0.9rem; color: #64748b;">
+      <div><strong>تاريخ التقرير:</strong> {{ now }}</div>
+      <div><strong>النوع:</strong> تقرير الإدارة العليا</div>
+    </div>
+  </div>
+
+  <div class="grid-cards">
+    <div class="card-box">
+      <div class="title">مخزون المستودع الرئيسي</div>
+      <div class="val">{{ "{:,.2f}".format(analytics.main_warehouse_value) }} ج.م</div>
+    </div>
+    <div class="card-box">
+      <div class="title">مخزون المواقع الفرعية</div>
+      <div class="val">{{ "{:,.2f}".format(analytics.sites_warehouse_value) }} ج.م</div>
+    </div>
+    <div class="card-box">
+      <div class="title">إجمالي المستهلك الفعلي</div>
+      <div class="val" style="color: #ea580c;">{{ "{:,.2f}".format(analytics.total_consumed_cost) }} ج.م</div>
+    </div>
+    <div class="card-box">
+      <div class="title">نسبة الفاقد والتلف</div>
+      <div class="val" style="color: #dc2626;">{{ analytics.loss_ratio }}%</div>
+    </div>
+  </div>
+
+  <h3 style="color: #1a3a5c; margin-bottom: 12px; font-weight: 800;">جدول تفصيلي بتكاليف المصانع والأوفرهول:</h3>
+  <table class="table">
+    <thead>
+      <tr>
+        <th>المصنع</th>
+        <th>تاريخ الأوفرهول</th>
+        <th class="center">إجمالي المحوّل</th>
+        <th class="center">المرتجع للرئيسي</th>
+        <th class="center">المستهلك الفعلي</th>
+        <th class="center">التالف</th>
+        <th class="center">الضائع</th>
+        <th class="center">صافي تكلفة الموقع</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for f in analytics.factories %}
+      {% set net = f.transferred - f.returned %}
+      <tr>
+        <td><strong>{{ f.factory }}</strong></td>
+        <td>{{ f.overhaul_date }}</td>
+        <td class="num">{{ "{:,.2f}".format(f.transferred) }}</td>
+        <td class="num" style="color:#16a34a;">{{ "{:,.2f}".format(f.returned) }}</td>
+        <td class="num" style="color:#ea580c;">{{ "{:,.2f}".format(f.consumed) }}</td>
+        <td class="num" style="color:#dc2626;">{{ "{:,.2f}".format(f.damaged) }}</td>
+        <td class="num" style="color:#9333ea;">{{ "{:,.2f}".format(f.loss) }}</td>
+        <td class="num" style="color:#1a3a5c; font-size:1rem;">{{ "{:,.2f}".format(net) }} ج.م</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+
+  <div style="margin-top: 50px; display: flex; justify-content: space-between; padding-top: 20px; border-top: 1px dashed #cbd5e1;">
+    <div style="text-align: center; width: 220px;">
+      <strong>إعداد إدارة المستودعات</strong>
+      <div style="margin-top: 40px; border-bottom: 1px solid #64748b;"></div>
+    </div>
+    <div style="text-align: center; width: 220px;">
+      <strong>المدير المالي</strong>
+      <div style="margin-top: 40px; border-bottom: 1px solid #64748b;"></div>
+    </div>
+    <div style="text-align: center; width: 220px;">
+      <strong>اعتماد الإدارة التنفيذية</strong>
+      <div style="margin-top: 40px; border-bottom: 1px solid #64748b;"></div>
+    </div>
+  </div>
+</div>
+
+</body>
+</html>

@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>دليل التثبيت – IMPACT WMS</title>
+<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet"/>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: 'Cairo', sans-serif;
+    background: #f0f4f8;
+    color: #1a1a2e;
+    padding: 30px 20px;
+    direction: rtl;
+  }
+  .container { max-width: 860px; margin: 0 auto; }
+
+  /* Header */
+  .header {
+    background: linear-gradient(135deg, #1a3a5c, #2d6a9f);
+    color: white;
+    border-radius: 16px;
+    padding: 32px 36px;
+    margin-bottom: 28px;
+    text-align: center;
+  }
+  .header h1 { font-size: 2rem; font-weight: 800; color: #e8a000; }
+  .header p  { font-size: 1rem; opacity: .85; margin-top: 8px; }
+
+  /* Step cards */
+  .step {
+    background: white;
+    border-radius: 14px;
+    box-shadow: 0 2px 14px rgba(0,0,0,.07);
+    margin-bottom: 20px;
+    overflow: hidden;
+  }
+  .step-header {
+    background: #1a3a5c;
+    color: white;
+    padding: 14px 22px;
+    display: flex;
+    align-items: center;
+    gap: 14px;
+  }
+  .step-num {
+    background: #e8a000;
+    color: #000;
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-weight: 800;
+    font-size: 1.1rem;
+    flex-shrink: 0;
+  }
+  .step-header h3 { font-size: 1.1rem; font-weight: 700; }
+  .step-body { padding: 20px 24px; }
+
+  /* Elements */
+  .btn-dl {
+    display: inline-block;
+    background: #e8a000;
+    color: #000;
+    font-weight: 700;
+    padding: 12px 28px;
+    border-radius: 10px;
+    text-decoration: none;
+    font-size: 1rem;
+    margin-top: 10px;
+  }
+  .cmd {
+    background: #0d1117;
+    color: #58a6ff;
+    padding: 12px 18px;
+    border-radius: 8px;
+    font-family: 'Courier New', monospace;
+    font-size: .95rem;
+    margin: 10px 0;
+    direction: ltr;
+    text-align: left;
+  }
+  .tip {
+    background: #e8f4ff;
+    border-right: 4px solid #4361ee;
+    padding: 10px 16px;
+    border-radius: 0 8px 8px 0;
+    margin: 12px 0;
+    font-size: .9rem;
+  }
+  .warn {
+    background: #fff8e1;
+    border-right: 4px solid #e8a000;
+    padding: 10px 16px;
+    border-radius: 0 8px 8px 0;
+    margin: 12px 0;
+    font-size: .9rem;
+  }
+  .success {
+    background: #f0fff4;
+    border-right: 4px solid #2dc653;
+    padding: 10px 16px;
+    border-radius: 0 8px 8px 0;
+    margin: 12px 0;
+    font-size: .9rem;
+  }
+  ul, ol { padding-right: 20px; }
+  li { margin: 6px 0; line-height: 1.6; }
+  .file-list {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+    margin-top: 12px;
+  }
+  .file-item {
+    background: #f8fafc;
+    border: 1px solid #dde3ea;
+    border-radius: 8px;
+    padding: 10px 14px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: .88rem;
+  }
+  .icon { font-size: 1.3rem; }
+  h4 { color: #1a3a5c; margin: 14px 0 8px; font-size: 1rem; }
+  .network-box {
+    background: #1a3a5c;
+    color: white;
+    border-radius: 10px;
+    padding: 16px 20px;
+    margin: 12px 0;
+  }
+  .network-box code {
+    background: rgba(255,255,255,.15);
+    padding: 3px 10px;
+    border-radius: 6px;
+    font-size: 1rem;
+    display: block;
+    margin: 6px 0;
+    direction: ltr;
+    text-align: left;
+  }
+  @media print {
+    body { background: white; }
+    .btn-dl { display: none; }
+  }
+</style>
+</head>
+<body>
+<div class="container">
+
+  <!-- Header -->
+  <div class="header">
+    <h1>🏭 IMPACT – نظام إدارة المستودعات</h1>
+    <p>دليل التثبيت والتشغيل الكامل · القاعدة: كل مصنع = أوفرهول = مستودع = حساب مستقل</p>
+  </div>
+
+  <!-- STEP 1: Python -->
+  <div class="step">
+    <div class="step-header">
+      <div class="step-num">١</div>
+      <h3>تثبيت Python (مرة واحدة فقط)</h3>
+    </div>
+    <div class="step-body">
+      <p>Python هو المحرك اللي بيشغّل السيستم. لازم يكون مثبت على الجهاز.</p>
+      <div class="warn">
+        ⚠️ لو Python مثبت بالفعل، تخطى الخطوة دي وروح للخطوة ٢.
+      </div>
+      <h4>خطوات التثبيت:</h4>
+      <ol>
+        <li>افتح الرابط: <strong>https://python.org/downloads</strong></li>
+        <li>اضغط على زر «Download Python» (الإصدار 3.10 أو أحدث)</li>
+        <li>شغّل ملف التثبيت</li>
+        <li>
+          <strong style="color:red;">⚠️ مهم جداً:</strong>
+          ضع علامة ✓ على خيار <strong>"Add Python to PATH"</strong> قبل الضغط على Install
+        </li>
+        <li>اضغط Install Now وانتظر حتى ينتهي التثبيت</li>
+      </ol>
+      <div class="tip">
+        ✅ للتحقق من نجاح التثبيت: افتح CMD واكتب <code style="background:#eee;padding:2px 8px;border-radius:4px;direction:ltr;display:inline-block;">python --version</code>
+        — المفروض تشوف رقم الإصدار
+      </div>
+    </div>
+  </div>
+
+  <!-- STEP 2: Copy Files -->
+  <div class="step">
+    <div class="step-header">
+      <div class="step-num">٢</div>
+      <h3>نقل ملفات السيستم للجهاز</h3>
+    </div>
+    <div class="step-body">
+      <p>الملفات دي هي السيستم بالكامل. انقلها من مكانها الحالي لأي مجلد على جهازك.</p>
+      <div class="tip">
+        💡 نصيحة: اعمل مجلد اسمه <strong>IMPACT_WMS</strong> في مكان سهل زي سطح المكتب أو C:\
+      </div>
+      <div class="file-list">
+        <div class="file-item"><span class="icon">🐍</span><div><strong>app.py</strong><br><small>الملف الرئيسي للسيستم</small></div></div>
+        <div class="file-item"><span class="icon">🗄️</span><div><strong>database.py</strong><br><small>قاعدة البيانات والمنطق</small></div></div>
+        <div class="file-item"><span class="icon">▶️</span><div><strong>START.bat</strong><br><small>زر التشغيل بضغطة واحدة</small></div></div>
+        <div class="file-item"><span class="icon">⏹️</span><div><strong>STOP.bat</strong><br><small>زر الإيقاف</small></div></div>
+        <div class="file-item"><span class="icon">📋</span><div><strong>requirements.txt</strong><br><small>قائمة المكتبات</small></div></div>
+        <div class="file-item"><span class="icon">📁</span><div><strong>templates/</strong><br><small>مجلد صفحات الواجهة</small></div></div>
+        <div class="file-item"><span class="icon">🗃️</span><div><strong>impact_warehouse.db</strong><br><small>البيانات (ينشأ تلقائياً)</small></div></div>
+        <div class="file-item"><span class="icon">📁</span><div><strong>static/</strong><br><small>مجلد الصور والأيقونات</small></div></div>
+      </div>
+      <div class="warn">
+        ⚠️ ملف <strong>impact_warehouse.db</strong> هو قاعدة بياناتك — احتفظ بنسخة احتياطية منه دائماً!
+      </div>
+    </div>
+  </div>
+
+  <!-- STEP 3: Run -->
+  <div class="step">
+    <div class="step-header">
+      <div class="step-num">٣</div>
+      <h3>تشغيل السيستم</h3>
+    </div>
+    <div class="step-body">
+      <div class="success">
+        ✅ <strong>الطريقة الأسهل:</strong> انقر مرتين على ملف <strong>START.bat</strong> — السيستم يشتغل والمتصفح يفتح تلقائياً!
+      </div>
+      <p style="margin-top:14px;">السيستم هيفتح المتصفح على الرابط:</p>
+      <div class="cmd">http://127.0.0.1:5050</div>
+      <div class="tip">
+        💡 ملف START.bat بيعمل كل حاجة تلقائياً:<br>
+        يتحقق من Python ← يثبت المكتبات (أول مرة فقط) ← يشغّل السيستم ← يفتح المتصفح
+      </div>
+    </div>
+  </div>
+
+  <!-- STEP 4: Access from Any Device -->
+  <div class="step">
+    <div class="step-header">
+      <div class="step-num">٤</div>
+      <h3>فتح السيستم من أي جهاز على الشبكة</h3>
+    </div>
+    <div class="step-body">
+      <p>بعد ما تشغّل START.bat على الجهاز الرئيسي، أي جهاز تاني على نفس الشبكة (Wi-Fi أو LAN) يقدر يفتح السيستم.</p>
+
+      <h4>الخطوة ١: اعرف IP الجهاز الرئيسي</h4>
+      <p>على الجهاز اللي شغّال عليه السيستم، افتح CMD واكتب:</p>
+      <div class="cmd">ipconfig</div>
+      <p>دور على سطر «IPv4 Address» — هيكون شكله زي: <code style="background:#eee;padding:2px 8px;border-radius:4px;direction:ltr;display:inline-block;">192.168.1.X</code></p>
+
+      <h4>الخطوة ٢: افتح من أي جهاز</h4>
+      <div class="network-box">
+        <div style="margin-bottom:8px;">افتح المتصفح على أي جهاز تاني واكتب:</div>
+        <code>http://192.168.1.X:5050</code>
+        <div style="font-size:.8rem; opacity:.7; margin-top:8px;">
+          (استبدل 192.168.1.X بالـ IP اللي لقيته)
+        </div>
+      </div>
+
+      <div class="tip">
+        📱 <strong>يشتغل من الموبايل والتابلت أيضاً!</strong><br>
+        بس تأكد إن الموبايل متصل بنفس الـ Wi-Fi بتاع الجهاز الرئيسي.
+      </div>
+      <div class="warn">
+        🔥 لو مش هيفتح من جهاز تاني: افتح Windows Firewall وأضف استثناء للبورت 5050
+      </div>
+    </div>
+  </div>
+
+  <!-- STEP 5: Autostart -->
+  <div class="step">
+    <div class="step-header">
+      <div class="step-num">٥</div>
+      <h3>تشغيل السيستم تلقائياً مع Windows (اختياري)</h3>
+    </div>
+    <div class="step-body">
+      <p>لو عايز السيستم يشتغل تلقائياً كل ما الجهاز يتفتح:</p>
+      <ol>
+        <li>اضغط <strong>Win + R</strong> → اكتب <code style="background:#eee;padding:2px 6px;border-radius:4px;direction:ltr;display:inline-block;">shell:startup</code> → Enter</li>
+        <li>هيفتح مجلد Startup</li>
+        <li>اعمل <strong>Shortcut</strong> لملف START.bat وحطه في المجلد ده</li>
+      </ol>
+      <div class="success">
+        ✅ السيستم دلوقتي هيشتغل تلقائياً مع كل بدء تشغيل للجهاز
+      </div>
+    </div>
+  </div>
+
+  <!-- STEP 6: Backup -->
+  <div class="step">
+    <div class="step-header">
+      <div class="step-num">٦</div>
+      <h3>النسخ الاحتياطي للبيانات</h3>
+    </div>
+    <div class="step-body">
+      <p>كل بياناتك في ملف واحد فقط:</p>
+      <div class="file-item" style="max-width:300px;">
+        <span class="icon">🗃️</span>
+        <div><strong>impact_warehouse.db</strong><br><small>قاعدة البيانات الكاملة</small></div>
+      </div>
+      <h4>للنسخ الاحتياطي:</h4>
+      <ul>
+        <li>انسخ ملف <strong>impact_warehouse.db</strong> على USB أو Google Drive أو OneDrive</li>
+        <li>يفضل تعمل نسخة احتياطية <strong>يومياً أو أسبوعياً</strong></li>
+        <li>لاسترجاع البيانات: ارجع الملف لمجلد السيستم فقط</li>
+      </ul>
+      <div class="tip">
+        💡 يمكنك نقل السيستم بالكامل لجهاز تاني بنسخ المجلد كله مع ملف .db
+      </div>
+    </div>
+  </div>
+
+  <!-- Summary -->
+  <div style="background:#1a3a5c; color:white; border-radius:14px; padding:24px 28px; text-align:center;">
+    <h2 style="color:#e8a000; margin-bottom:16px;">📋 ملخص سريع</h2>
+    <table style="width:100%; border-collapse:collapse; color:white;">
+      <tr style="border-bottom:1px solid rgba(255,255,255,.2);">
+        <td style="padding:10px; text-align:right; font-weight:700;">تشغيل السيستم</td>
+        <td style="padding:10px; text-align:left;">انقر مرتين على START.bat</td>
+      </tr>
+      <tr style="border-bottom:1px solid rgba(255,255,255,.2);">
+        <td style="padding:10px; text-align:right; font-weight:700;">الرابط على جهازك</td>
+        <td style="padding:10px; text-align:left; direction:ltr;">http://127.0.0.1:5050</td>
+      </tr>
+      <tr style="border-bottom:1px solid rgba(255,255,255,.2);">
+        <td style="padding:10px; text-align:right; font-weight:700;">الرابط من جهاز تاني</td>
+        <td style="padding:10px; text-align:left; direction:ltr;">http://[IP الجهاز]:5050</td>
+      </tr>
+      <tr style="border-bottom:1px solid rgba(255,255,255,.2);">
+        <td style="padding:10px; text-align:right; font-weight:700;">ملف البيانات</td>
+        <td style="padding:10px; text-align:left;">impact_warehouse.db</td>
+      </tr>
+      <tr>
+        <td style="padding:10px; text-align:right; font-weight:700;">إيقاف السيستم</td>
+        <td style="padding:10px; text-align:left;">انقر مرتين على STOP.bat أو اغلق نافذة CMD</td>
+      </tr>
+    </table>
+  </div>
+
+</div>
+</body>
+</html>

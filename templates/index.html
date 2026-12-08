@@ -1,0 +1,259 @@
+{% extends "base.html" %}
+{% block title %}النظرة العامة – نظام المستودعات{% endblock %}
+{% block page_title %}<i class="bi bi-grid-1x2-fill me-2"></i>النظرة العامة{% endblock %}
+
+{% block content %}
+
+<!-- ══ شرح الفرق بين المستودعات ══════════════════════════════════════════════ -->
+<div class="alert border-0 mb-4 p-0" style="background:none;">
+  <div class="row g-3">
+
+    <!-- المستودع الرئيسي -->
+    <div class="col-md-6">
+      <div class="card border-0 h-100" style="border-right: 5px solid #e8a000 !important; border-radius:12px; box-shadow:0 2px 12px rgba(0,0,0,.08);">
+        <div class="card-body d-flex gap-3 align-items-start">
+          <div class="kpi-icon" style="background:#fff3cd; min-width:52px; height:52px;">
+            <i class="bi bi-house-fill fs-4" style="color:#e8a000;"></i>
+          </div>
+          <div>
+            <h6 class="fw-bold mb-1" style="color:#1a3a5c;">🏠 المستودع الرئيسي – IMPACT HQ</h6>
+            <ul class="mb-0 small text-muted ps-3">
+              <li>مستودع <strong>واحد فقط</strong> دائم لا يُحذف</li>
+              <li>يستقبل جميع البضائع من الموردين</li>
+              <li>يُحوّل البضاعة للمستودعات الفرعية</li>
+              <li>تعود إليه المرتجعات من المواقع</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- مستودع الموقع -->
+    <div class="col-md-6">
+      <div class="card border-0 h-100" style="border-right: 5px solid #4361ee !important; border-radius:12px; box-shadow:0 2px 12px rgba(0,0,0,.08);">
+        <div class="card-body d-flex gap-3 align-items-start">
+          <div class="kpi-icon" style="background:#e8f4ff; min-width:52px; height:52px;">
+            <i class="bi bi-building fs-4" style="color:#4361ee;"></i>
+          </div>
+          <div>
+            <h6 class="fw-bold mb-1" style="color:#1a3a5c;">🏭 مستودعات المواقع / المصانع</h6>
+            <ul class="mb-0 small text-muted ps-3">
+              <li>يُنشأ تلقائياً لكل مصنع + تاريخ أوفرهول</li>
+              <li>حساب <strong>مستقل تماماً</strong> لكل موقع</li>
+              <li>يستقبل فقط ما يُحوَّل له من المستودع الرئيسي</li>
+              <li>يتتبع: محوّل / مستهلك / تالف / ضائع / مرتجع</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ══ مؤشرات KPI ══════════════════════════════════════════════════════════════ -->
+<div class="row g-3 mb-4">
+  <div class="col-sm-6 col-xl-3">
+    <div class="card kpi-card p-3">
+      <div class="d-flex align-items-center gap-3">
+        <div class="kpi-icon" style="background:#e8f4ff;">
+          <i class="bi bi-building-fill" style="color:#4361ee;"></i>
+        </div>
+        <div>
+          <div class="text-muted small">مستودعات المواقع</div>
+          <div class="fs-2 fw-bold" style="color:#4361ee;">{{ site_wh|length }}</div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="col-sm-6 col-xl-3">
+    <div class="card kpi-card p-3">
+      <div class="d-flex align-items-center gap-3">
+        <div class="kpi-icon" style="background:#fff3e0;">
+          <i class="bi bi-box2-fill" style="color:#e8a000;"></i>
+        </div>
+        <div>
+          <div class="text-muted small">عدد الأصناف</div>
+          <div class="fs-2 fw-bold" style="color:#e8a000;">{{ items|length }}</div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="col-sm-6 col-xl-3">
+    <div class="card kpi-card p-3">
+      <div class="d-flex align-items-center gap-3">
+        <div class="kpi-icon" style="background:#ffeef0;">
+          <i class="bi bi-graph-down-arrow" style="color:#ef233c;"></i>
+        </div>
+        <div>
+          <div class="text-muted small">إجمالي المستهلك (تكلفة)</div>
+          <div class="fs-5 fw-bold" style="color:#ef233c;">
+            {{ "{:,.2f}".format(totals.get('CONSUMED',0)) }}
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="col-sm-6 col-xl-3">
+    <div class="card kpi-card p-3">
+      <div class="d-flex align-items-center gap-3">
+        <div class="kpi-icon" style="background:#f0f9f1;">
+          <i class="bi bi-arrow-left-right" style="color:#28a745;"></i>
+        </div>
+        <div>
+          <div class="text-muted small">إجمالي المحوّل (تكلفة)</div>
+          <div class="fs-5 fw-bold" style="color:#28a745;">
+            {{ "{:,.2f}".format(totals.get('TRANSFERRED',0)) }}
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="row g-4">
+
+  <!-- ══ المستودع الرئيسي ══ -->
+  <div class="col-lg-7">
+    <div class="card border-0 shadow-sm h-100">
+      <div class="section-header">
+        <i class="bi bi-house-fill accent"></i>
+        <strong>المستودع الرئيسي – IMPACT HQ</strong>
+        <span class="badge bg-warning text-dark ms-auto">رئيسي</span>
+      </div>
+      <div class="card-body p-0">
+        {% if main_stock %}
+        <div class="table-responsive">
+          <table class="table table-hover mb-0">
+            <thead>
+              <tr>
+                <th>الكود</th>
+                <th>اسم الصنف</th>
+                <th>الوحدة</th>
+                <th class="text-center">الكمية</th>
+                <th class="text-center">سعر الوحدة</th>
+                <th class="text-center">الإجمالي</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for s in main_stock %}
+              <tr>
+                <td><code class="text-primary">{{ s.code }}</code></td>
+                <td class="fw-semibold">{{ s.name }}</td>
+                <td><span class="badge bg-secondary">{{ s.unit }}</span></td>
+                <td class="text-center {% if s.qty<=0 %}text-danger fw-bold{% endif %}">
+                  {{ "{:,.2f}".format(s.qty) }}
+                </td>
+                <td class="text-center">{{ "{:,.2f}".format(s.unit_cost) }}</td>
+                <td class="text-center fw-bold text-primary">{{ "{:,.2f}".format(s.total_value) }}</td>
+              </tr>
+              {% endfor %}
+            </tbody>
+            <tfoot>
+              <tr class="table-warning">
+                <th colspan="5" class="text-center">إجمالي قيمة المستودع الرئيسي</th>
+                <th class="text-center text-primary fs-6">
+                  {{ "{:,.2f}".format(main_stock|sum(attribute='total_value')) }}
+                </th>
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+        {% else %}
+        <div class="text-center text-muted py-5">
+          <i class="bi bi-inbox fs-1 d-block mb-2"></i>
+          لا توجد أصناف بعد.<br>
+          <a href="{{ url_for('items_page') }}" class="btn btn-primary btn-sm mt-2">
+            <i class="bi bi-plus-lg me-1"></i>أضف أصنافاً وأستلم بضاعة
+          </a>
+        </div>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+
+  <!-- ══ مستودعات المواقع ══ -->
+  <div class="col-lg-5">
+    <div class="card border-0 shadow-sm h-100">
+      <div class="section-header">
+        <i class="bi bi-buildings-fill accent"></i>
+        <strong>مستودعات المواقع والمصانع</strong>
+        <a href="#" class="btn btn-sm btn-warning ms-auto"
+           data-bs-toggle="modal" data-bs-target="#newSiteModal">
+          <i class="bi bi-plus-lg"></i> موقع جديد
+        </a>
+      </div>
+      <div class="card-body p-0">
+        {% if site_wh %}
+        <div class="list-group list-group-flush">
+          {% for w in site_wh %}
+          <a href="{{ url_for('factory_dashboard', wid=w.id) }}"
+             class="list-group-item list-group-item-action d-flex align-items-center gap-3 py-3">
+            <div class="kpi-icon" style="background:#e8f4ff; min-width:42px; width:42px; height:42px;">
+              <i class="bi bi-building" style="color:#4361ee;"></i>
+            </div>
+            <div class="flex-grow-1">
+              <div class="fw-bold">{{ w.factory }}</div>
+              <small class="text-muted">
+                أوفرهول: {{ w.overhaul_date }} &nbsp;|&nbsp; رقم #{{ w.id }}
+              </small>
+            </div>
+            <span class="badge" style="background:#4361ee;">فرعي</span>
+            <i class="bi bi-chevron-left text-muted"></i>
+          </a>
+          {% endfor %}
+        </div>
+        {% else %}
+        <div class="text-center text-muted py-5">
+          <i class="bi bi-building-add fs-1 d-block mb-2"></i>
+          لا توجد مستودعات مواقع بعد.<br>
+          <a href="#" data-bs-toggle="modal" data-bs-target="#newSiteModal"
+             class="btn btn-primary btn-sm mt-2">
+            أنشئ أول مستودع موقع
+          </a>
+        </div>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<!-- ══ رسم بياني مقارن ══ -->
+{% if site_wh %}
+<div class="card border-0 shadow-sm mt-4">
+  <div class="section-header">
+    <i class="bi bi-bar-chart-fill accent"></i>
+    <strong>ملخص التكاليف – جميع المواقع</strong>
+  </div>
+  <div class="card-body">
+    <canvas id="crossChart" height="80"></canvas>
+  </div>
+</div>
+<script>
+new Chart(document.getElementById('crossChart'), {
+  type: 'bar',
+  data: {
+    labels: ['محوّل','مرتجع','مستهلك','تالف','ضائع'],
+    datasets: [{
+      label: 'إجمالي التكلفة (جميع المواقع)',
+      data: [
+        {{ totals.get('TRANSFERRED',0) }},
+        {{ totals.get('RETURNED',0) }},
+        {{ totals.get('CONSUMED',0) }},
+        {{ totals.get('DAMAGED',0) }},
+        {{ totals.get('LOSS',0) }}
+      ],
+      backgroundColor: ['#4361ee','#2dc653','#ff9f1c','#ef233c','#8338ec'],
+      borderRadius: 8,
+    }]
+  },
+  options: {
+    responsive: true,
+    plugins: { legend: { display: false } },
+    scales: { y: { beginAtZero: true, ticks: { callback: v => v.toLocaleString('ar-EG') } } }
+  }
+});
+</script>
+{% endif %}
+
+{% endblock %}

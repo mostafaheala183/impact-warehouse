@@ -1,0 +1,321 @@
+{% extends "base.html" %}
+{% block title %}شاشة مسؤول المستودع والجرد – IMPACT WMS{% endblock %}
+{% block page_title %}<i class="bi bi-clipboard2-check-fill me-2"></i>شاشة مسؤول المستودع (الجرد والتسويات وإدارة القطع){% endblock %}
+
+{% block content %}
+<!-- شريط اختيار المستودع وإجراءات أمين المخزن -->
+<div class="card border-0 shadow-sm mb-4">
+  <div class="card-body">
+    <div class="d-flex justify-content-between align-items-center flex-wrap gap-3">
+      <form method="GET" class="d-flex align-items-center gap-2">
+        <label class="fw-bold text-muted small text-nowrap">المستودع محل الجرد:</label>
+        <select name="wid" class="form-select form-select-sm" onchange="this.form.submit()">
+          {% for w in warehouses %}
+          <option value="{{ w.id }}" {% if selected_wh.id == w.id %}selected{% endif %}>
+            {{ w.name }} {% if w.is_main %}(المستودع الرئيسي){% endif %}
+          </option>
+          {% endfor %}
+        </select>
+      </form>
+
+      <div class="d-flex gap-2 flex-wrap">
+        <button class="btn btn-sm btn-primary" data-bs-toggle="modal" data-bs-target="#addItemModal">
+          <i class="bi bi-plus-circle me-1"></i>إضافة صنف جديد
+        </button>
+        {% if selected_wh.is_main %}
+        <button class="btn btn-sm btn-success" data-bs-toggle="modal" data-bs-target="#receiveModal">
+          <i class="bi bi-box-arrow-in-down me-1"></i>استلام بضاعة جديدة
+        </button>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- تنبيهات الأصناف التي قاربت على النفاد -->
+{% if alerts %}
+<div class="alert alert-warning border-0 shadow-sm d-flex align-items-center gap-3 mb-4">
+  <i class="bi bi-exclamation-triangle-fill fs-3 text-warning"></i>
+  <div>
+    <strong>تنبيه نقص المخزون:</strong> يوجد {{ alerts|length }} أصناف وصلت إلى الحد الأدنى أو نفدت!
+    <div class="small text-muted mt-1">
+      {% for a in alerts[:5] %}
+        <span class="badge bg-danger ms-1">{{ a.name }}: رصيده {{ "{:,.2f}".format(a.qty) }} {{ a.unit }}</span>
+      {% endfor %}
+    </div>
+  </div>
+</div>
+{% endif %}
+
+<!-- جدول الجرد الفعلي والتسويات -->
+<div class="card border-0 shadow-sm">
+  <div class="section-header">
+    <i class="bi bi-boxes accent"></i>
+    <strong>كشف جرد الأصناف: {{ selected_wh.name }}</strong>
+    <span class="badge bg-warning text-dark ms-auto">عدد الأصناف: {{ stock|length }}</span>
+  </div>
+  <div class="card-body p-0">
+    <div class="table-responsive">
+      <table class="table table-hover align-middle mb-0">
+        <thead>
+          <tr>
+            <th>كود القطعة</th>
+            <th>اسم القطعة / الصنف</th>
+            <th>التصنيف</th>
+            <th><i class="bi bi-geo-alt-fill text-danger me-1"></i>مكان الرف / التخزين</th>
+            <th>الوحدة</th>
+            <th class="text-center">سعر الوحدة</th>
+            <th class="text-center">رصيد النظام (الحالي)</th>
+            <th class="text-center">حالة المخزون</th>
+            <th class="text-center" style="width: 250px;">إجراءات الجرد والتعديل</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for s in stock %}
+          <tr>
+            <td><code class="text-primary fs-6">{{ s.code }}</code></td>
+            <td class="fw-bold">{{ s.name }}</td>
+            <td><span class="badge bg-secondary">{{ s.category }}</span></td>
+            <td>
+              {% if s.shelf_location %}
+                <span class="badge bg-light text-dark border"><i class="bi bi-geo-alt-fill text-danger me-1"></i>{{ s.shelf_location }}</span>
+              {% else %}
+                <span class="text-muted small">غير محدد</span>
+              {% endif %}
+            </td>
+            <td>{{ s.unit }}</td>
+            <td class="text-center">{{ "{:,.2f}".format(s.unit_cost) }} ج.م</td>
+            <td class="text-center fs-6 fw-bold {% if s.qty <= 0 %}text-danger{% elif s.is_low_stock %}text-warning{% else %}text-primary{% endif %}">
+              {{ "{:,.2f}".format(s.qty) }}
+            </td>
+            <td class="text-center">
+              {% if s.qty <= 0 %}
+                <span class="badge bg-danger"><i class="bi bi-x-circle me-1"></i>رصيد نافد</span>
+              {% elif s.is_low_stock %}
+                <span class="badge bg-warning text-dark"><i class="bi bi-exclamation-triangle me-1"></i>منخفض</span>
+              {% else %}
+                <span class="badge bg-success"><i class="bi bi-check-circle me-1"></i>متوفر</span>
+              {% endif %}
+            </td>
+            <td class="text-center">
+              <!-- زر التسوية الجردية -->
+              <button class="btn btn-sm btn-outline-warning text-dark py-1" data-bs-toggle="modal" data-bs-target="#adjustModal"
+                      title="تسوية رصيد الصنف (زيادة أو إنقاص)"
+                      onclick="openAdjustModal('{{ s.id }}', '{{ s.name }}', '{{ s.qty }}', '{{ s.unit }}')">
+                <i class="bi bi-sliders me-1"></i>تسوية
+              </button>
+              <!-- زر تعديل الصنف وموقع الرف -->
+              <button class="btn btn-sm btn-outline-primary py-1" data-bs-toggle="modal" data-bs-target="#editItemModal"
+                      title="تعديل بيانات الصنف ومكانه"
+                      onclick="openEditItemModal('{{ s.id }}', '{{ s.code }}', '{{ s.name }}', '{{ s.unit }}', '{{ s.unit_cost }}', '{{ s.category }}', '{{ s.min_alert_qty }}', '{{ s.shelf_location }}', '{{ s.cement_area }}')">
+                <i class="bi bi-pencil-square"></i> تعديل
+              </button>
+              <!-- زر حذف الصنف نهائياً -->
+              <a href="{{ url_for('items_delete', iid=s.id) }}" class="btn btn-sm btn-outline-danger py-1"
+                 title="حذف الصنف نهائياً من المستودع"
+                 onclick="return confirm('⚠️ هل أنت متأكد من حذف الصنف ({{ s.name }}) نهائياً؟')">
+                <i class="bi bi-trash"></i>
+              </a>
+            </td>
+          </tr>
+          {% else %}
+          <tr>
+            <td colspan="9" class="text-center text-muted py-5">
+              لا توجد قطع مسجلة في هذا المستودع بعد.
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<!-- مودال التسوية الجردية الفورية -->
+<div class="modal fade" id="adjustModal" tabindex="-1">
+  <div class="modal-dialog">
+    <form method="POST" action="{{ url_for('storekeeper_adjust') }}" class="modal-content">
+      <input type="hidden" name="warehouse_id" value="{{ selected_wh.id }}"/>
+      <input type="hidden" name="item_id" id="adjItemId"/>
+      <div class="modal-header bg-warning text-dark">
+        <h5 class="modal-title fw-bold"><i class="bi bi-sliders me-2"></i>تسوية جردية لصنف: <span id="adjItemName"></span></h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <div class="alert alert-info py-2 small mb-3">
+          يتم إدخال <strong>الكمية الفعلية الموجودة على أرض الواقع بعد العدّ</strong>، وسيقوم النظام تلقائياً بتسجيل الفارق وضبط الرصيد بدقة.
+        </div>
+        <div class="mb-3">
+          <label class="form-label fw-bold">الرصيد المسجل في النظام حالياً:</label>
+          <div class="fs-5 fw-bold text-muted"><span id="adjCurrentQty"></span> <span id="adjUnit"></span></div>
+        </div>
+        <div class="mb-3">
+          <label class="form-label fw-bold text-primary">الكمية الفعلية بعد الجرد (الرصيد الجديد):</label>
+          <input type="number" step="any" min="0" name="actual_qty" id="adjActualQty" class="form-control form-control-lg fw-bold" required/>
+        </div>
+        <div class="mb-3">
+          <label class="form-label fw-bold">رقم محضر الجرد / المرجع:</label>
+          <input type="text" name="ref_no" class="form-control" value="AUDIT-{{ now[:10] }}"/>
+        </div>
+        <div class="mb-0">
+          <label class="form-label fw-bold">سبب التسوية / ملاحظات:</label>
+          <textarea name="note" class="form-control" rows="2" placeholder="مثال: مطابقة الجرد السنوي، عجز جردي، فائض غير مقيد..."></textarea>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" data-bs-dismiss="modal">إلغاء</button>
+        <button type="submit" class="btn btn-warning fw-bold">تأكيد التسوية الجردية</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- مودال تعديل بيانات الصنف -->
+<div class="modal fade" id="editItemModal" tabindex="-1">
+  <div class="modal-dialog">
+    <form method="POST" action="{{ url_for('storekeeper_edit_item') }}" class="modal-content">
+      <input type="hidden" name="item_id" id="editItemId"/>
+      <div class="modal-header">
+        <h5 class="modal-title"><i class="bi bi-pencil-square me-2"></i>تعديل بيانات القطعة / الصنف</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body row g-3">
+        <div class="col-6">
+          <label class="form-label fw-bold">كود القطعة</label>
+          <input type="text" name="code" id="editCode" class="form-control" required/>
+        </div>
+        <div class="col-6">
+          <label class="form-label fw-bold">التصنيف</label>
+          <input type="text" name="category" id="editCategory" class="form-control"/>
+        </div>
+        <div class="col-12">
+          <label class="form-label fw-bold">اسم القطعة</label>
+          <input type="text" name="name" id="editName" class="form-control" required/>
+        </div>
+        <div class="col-4">
+          <label class="form-label fw-bold">الوحدة</label>
+          <input type="text" name="unit" id="editUnit" class="form-control" required/>
+        </div>
+        <div class="col-4">
+          <label class="form-label fw-bold">سعر الوحدة</label>
+          <input type="number" step="any" min="0" name="unit_cost" id="editUnitCost" class="form-control" required/>
+        </div>
+        <div class="col-4">
+          <label class="form-label fw-bold">حد التنبيه</label>
+          <input type="number" step="any" min="0" name="min_alert_qty" id="editMinAlert" class="form-control" required/>
+        </div>
+        <div class="col-6">
+          <label class="form-label fw-bold text-danger"><i class="bi bi-geo-alt-fill me-1"></i>مكان الرف / موقع التخزين</label>
+          <input type="text" name="shelf_location" id="editShelfLoc" class="form-control fw-bold" placeholder="مثال: ممر A - رف 2"/>
+        </div>
+        <div class="col-6">
+          <label class="form-label fw-bold">منطقة مصنع الأسمنت</label>
+          <input type="text" name="cement_area" id="editCementArea" class="form-control" placeholder="طواحين / فرن / عام..."/>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" data-bs-dismiss="modal">إلغاء</button>
+        <button type="submit" class="btn btn-primary">حفظ التعديلات</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- استيراد مودالات الإضافة والاستلام -->
+<div class="modal fade" id="addItemModal" tabindex="-1">
+  <div class="modal-dialog">
+    <form method="POST" action="{{ url_for('add_item') }}" class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title"><i class="bi bi-plus-circle me-2"></i>إضافة صنف جديد للمستودعات</h5>
+        <button class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body row g-3">
+        <div class="col-6">
+          <label class="form-label fw-bold">كود الصنف *</label>
+          <input type="text" name="code" class="form-control" placeholder="مثال: BOLT-M12" required/>
+        </div>
+        <div class="col-6">
+          <label class="form-label fw-bold">الفئة / التصنيف</label>
+          <input type="text" name="category" class="form-control" placeholder="ميكانيكي / كهربائي..."/>
+        </div>
+        <div class="col-12">
+          <label class="form-label fw-bold">اسم الصنف *</label>
+          <input type="text" name="name" class="form-control" placeholder="مثال: مسمار صلب 12 مم" required/>
+        </div>
+        <div class="col-4">
+          <label class="form-label fw-bold">وحدة القياس *</label>
+          <input type="text" name="unit" class="form-control" placeholder="قطعة / كجم..." required/>
+        </div>
+        <div class="col-4">
+          <label class="form-label fw-bold">سعر الوحدة</label>
+          <input type="number" name="unit_cost" class="form-control" value="0" min="0" step="any"/>
+        </div>
+        <div class="col-4">
+          <label class="form-label fw-bold">حد أدنى للتنبيه</label>
+          <input type="number" name="min_alert_qty" class="form-control" value="10" min="0" step="any"/>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" data-bs-dismiss="modal">إلغاء</button>
+        <button type="submit" class="btn btn-primary">إضافة القطعة</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div class="modal fade" id="receiveModal" tabindex="-1">
+  <div class="modal-dialog">
+    <form method="POST" action="{{ url_for('receive_stock') }}" class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title"><i class="bi bi-box-arrow-in-down me-2"></i>استلام بضاعة في المستودع الرئيسي</h5>
+        <button class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <div class="mb-3">
+          <label class="form-label fw-bold">اختر الصنف *</label>
+          <select name="item_id" class="form-select" required>
+            <option value="">– اختر صنفاً –</option>
+            {% for item in items %}
+            <option value="{{ item.id }}">{{ item.code }} – {{ item.name }} ({{ item.unit }})</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="mb-3">
+          <label class="form-label fw-bold">الكمية المستلمة *</label>
+          <input type="number" name="qty" class="form-control" min="0.001" step="any" required/>
+        </div>
+        <div class="mb-3">
+          <label class="form-label fw-bold">رقم إذن الاستلام / الفاتورة:</label>
+          <input type="text" name="ref_no" class="form-control" placeholder="مثال: REC-2026-001"/>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" data-bs-dismiss="modal">إلغاء</button>
+        <button type="submit" class="btn btn-success">تأكيد الاستلام</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<script>
+function openAdjustModal(id, name, qty, unit) {
+  document.getElementById('adjItemId').value = id;
+  document.getElementById('adjItemName').textContent = name;
+  document.getElementById('adjCurrentQty').textContent = qty;
+  document.getElementById('adjUnit').textContent = unit;
+  document.getElementById('adjActualQty').value = qty;
+}
+
+function openEditItemModal(id, code, name, unit, cost, category, minAlert, shelfLoc, cementArea) {
+  document.getElementById('editItemId').value = id;
+  document.getElementById('editCode').value = code;
+  document.getElementById('editName').value = name;
+  document.getElementById('editUnit').value = unit;
+  document.getElementById('editUnitCost').value = cost;
+  document.getElementById('editCategory').value = category;
+  document.getElementById('editMinAlert').value = minAlert;
+  document.getElementById('editShelfLoc').value = shelfLoc || '';
+  document.getElementById('editCementArea').value = cementArea || 'عام لكل الخطوط';
+}
+</script>
+{% endblock %}

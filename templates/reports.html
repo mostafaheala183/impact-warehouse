@@ -1,0 +1,171 @@
+{% extends "base.html" %}
+{% block title %}التقارير والتكاليف – نظام المستودعات{% endblock %}
+{% block page_title %}<i class="bi bi-bar-chart-fill me-2"></i>تقارير التكاليف – جميع المصانع{% endblock %}
+
+{% block content %}
+
+<!-- ══ بطاقات ملخص الإجمالي ══ -->
+{% set types = [
+  ('TRANSFERRED','#4361ee','إجمالي المحوّل'),
+  ('RETURNED','#2dc653','إجمالي المرتجع'),
+  ('CONSUMED','#ff9f1c','إجمالي المستهلك'),
+  ('DAMAGED','#ef233c','إجمالي التالف'),
+  ('LOSS','#8338ec','إجمالي الضائع')
+] %}
+<div class="row g-3 mb-4">
+  {% for t, color, label in types %}
+  {% set total_cost = all_report | selectattr('type','equalto',t) | sum(attribute='total_cost') %}
+  {% set total_qty  = all_report | selectattr('type','equalto',t) | sum(attribute='total_qty') %}
+  <div class="col-sm-6 col-xl">
+    <div class="card kpi-card p-3">
+      <div class="text-muted small mb-1">{{ label }}</div>
+      <div class="fs-4 fw-bold" style="color:{{ color }};">
+        {{ "{:,.2f}".format(total_cost) }}
+      </div>
+      <div class="text-muted" style="font-size:.75rem;">
+        {{ "{:,.2f}".format(total_qty) }} وحدة
+      </div>
+    </div>
+  </div>
+  {% endfor %}
+</div>
+
+<!-- ══ جدول التقرير التفصيلي ══ -->
+<div class="card border-0 shadow-sm mb-4">
+  <div class="section-header">
+    <i class="bi bi-table accent"></i>
+    <strong>تقرير التكاليف التفصيلي – لكل مصنع</strong>
+  </div>
+  <div class="card-body p-0">
+    <div class="table-responsive">
+      <table class="table table-hover mb-0">
+        <thead>
+          <tr>
+            <th>المصنع / الموقع</th>
+            <th>تاريخ الأوفرهول</th>
+            <th class="text-center" style="color:#4361ee;">المحوّل</th>
+            <th class="text-center" style="color:#2dc653;">المرتجع</th>
+            <th class="text-center" style="color:#ff9f1c;">المستهلك</th>
+            <th class="text-center" style="color:#ef233c;">التالف</th>
+            <th class="text-center" style="color:#8338ec;">الضائع</th>
+            <th class="text-center">صافي التكلفة<br><small class="fw-normal">(محوّل – مرتجع)</small></th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody>
+          {% if factories %}
+            {% for f in factories %}
+            {% set net = f.TRANSFERRED - f.RETURNED %}
+            <tr>
+              <td class="fw-bold">{{ f.factory }}</td>
+              <td><span class="badge bg-secondary">{{ f.overhaul_date }}</span></td>
+              <td class="text-center fw-semibold" style="color:#4361ee;">
+                {{ "{:,.2f}".format(f.TRANSFERRED) }}
+              </td>
+              <td class="text-center text-success">{{ "{:,.2f}".format(f.RETURNED) }}</td>
+              <td class="text-center text-warning fw-semibold">{{ "{:,.2f}".format(f.CONSUMED) }}</td>
+              <td class="text-center text-danger">{{ "{:,.2f}".format(f.DAMAGED) }}</td>
+              <td class="text-center" style="color:#8338ec;">{{ "{:,.2f}".format(f.LOSS) }}</td>
+              <td class="text-center fw-bold fs-6">{{ "{:,.2f}".format(net) }}</td>
+              <td>
+                {% for w in warehouses %}
+                  {% if w.factory == f.factory and w.overhaul_date == f.overhaul_date %}
+                  <a href="{{ url_for('factory_dashboard', wid=w.id) }}"
+                     class="btn btn-sm btn-outline-primary">
+                    <i class="bi bi-graph-up me-1"></i>لوحة التحكم
+                  </a>
+                  {% endif %}
+                {% endfor %}
+              </td>
+            </tr>
+            {% endfor %}
+          {% else %}
+          <tr>
+            <td colspan="9" class="text-center text-muted py-5">
+              <i class="bi bi-inbox fs-1 d-block mb-2"></i>
+              لا توجد بيانات بعد. أنشئ مستودع موقع وأجرِ بعض الحركات.
+            </td>
+          </tr>
+          {% endif %}
+        </tbody>
+        {% if factories %}
+        <tfoot>
+          <tr class="table-warning fw-bold">
+            <td colspan="2">الإجمالي الكلي</td>
+            <td class="text-center" style="color:#4361ee;">
+              {{ "{:,.2f}".format(factories|sum(attribute='TRANSFERRED')) }}
+            </td>
+            <td class="text-center text-success">
+              {{ "{:,.2f}".format(factories|sum(attribute='RETURNED')) }}
+            </td>
+            <td class="text-center text-warning">
+              {{ "{:,.2f}".format(factories|sum(attribute='CONSUMED')) }}
+            </td>
+            <td class="text-center text-danger">
+              {{ "{:,.2f}".format(factories|sum(attribute='DAMAGED')) }}
+            </td>
+            <td class="text-center" style="color:#8338ec;">
+              {{ "{:,.2f}".format(factories|sum(attribute='LOSS')) }}
+            </td>
+            <td class="text-center text-primary fs-6">
+              {{ "{:,.2f}".format(
+                   factories|sum(attribute='TRANSFERRED') - factories|sum(attribute='RETURNED')
+                 ) }}
+            </td>
+            <td></td>
+          </tr>
+        </tfoot>
+        {% endif %}
+      </table>
+    </div>
+  </div>
+</div>
+
+<!-- ══ رسم بياني مقارن ══ -->
+{% if factories %}
+<div class="card border-0 shadow-sm">
+  <div class="section-header">
+    <i class="bi bi-bar-chart-fill accent"></i>
+    <strong>مقارنة المصانع – رسم بياني</strong>
+  </div>
+  <div class="card-body">
+    <canvas id="factoryChart" height="90"></canvas>
+  </div>
+</div>
+
+<script>
+const fd = {{ factories | tojson }};
+const labels = fd.map(f => f.factory + ' / ' + f.overhaul_date);
+const mkDs = (key, color, label) => ({
+  label,
+  data: fd.map(f => f[key] || 0),
+  backgroundColor: color,
+  borderRadius: 6
+});
+new Chart(document.getElementById('factoryChart'), {
+  type: 'bar',
+  data: {
+    labels,
+    datasets: [
+      mkDs('TRANSFERRED','#4361ee','محوّل'),
+      mkDs('RETURNED','#2dc653','مرتجع'),
+      mkDs('CONSUMED','#ff9f1c','مستهلك'),
+      mkDs('DAMAGED','#ef233c','تالف'),
+      mkDs('LOSS','#8338ec','ضائع'),
+    ]
+  },
+  options: {
+    responsive: true,
+    plugins: { legend: { position: 'bottom' } },
+    scales: {
+      y: {
+        beginAtZero: true,
+        ticks: { callback: v => v.toLocaleString('ar-EG') }
+      }
+    }
+  }
+});
+</script>
+{% endif %}
+
+{% endblock %}
