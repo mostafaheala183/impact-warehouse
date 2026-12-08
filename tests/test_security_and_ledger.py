@@ -17,12 +17,14 @@ class ImpactWMSTestCase(unittest.TestCase):
         self.tmp_db = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
         self.tmp_db.close()
         os.environ["IMPACT_DB_PATH"] = self.tmp_db.name
+        os.environ["IMPACT_SKIP_BOOT_CHECKS"] = "1"
 
         import database as db
         import app as app_mod
 
         self.db = db
         self.app_mod = app_mod
+        self.app_mod._login_attempts.clear()
         self.app = app_mod.app
         self.app.config["TESTING"] = True
         self.db.init_db()
@@ -316,6 +318,30 @@ class ImpactWMSTestCase(unittest.TestCase):
         self.db.set_warehouse_status(w1, "CLOSING", user_id=1)
         self.db.set_warehouse_status(w1, "CLOSED", user_id=1)
         self.assertFalse(self.db.adjust_stock(w1, 1, 7, reason="محاولة بعد الإقفال")["ok"])
+
+    # ── 3.5.3 منع الإقلاع بالباسوردات الافتراضية + Rate Limit على /login ────
+    def test_item3_boot_guard_and_login_rate_limit(self):
+        # 1) يجب أن يرفض الإقلاع طالما يوجد مستخدم على باسورد افتراضي
+        with self.assertRaises(RuntimeError) as ctx:
+            self.app_mod.run_startup_security_checks()
+        self.assertIn("admin", str(ctx.exception))
+
+        # 2) بعد تغيير كل الباسوردات الافتراضية، يقلع النظام بنجاح
+        for u in self.db.get_all_users():
+            self.db.update_user_password(u["id"], f"Strong_{u['username']}_2026!", must_change_password=0)
+        self.app_mod.run_startup_security_checks()
+
+        # 3) Rate Limit على /login: 5 محاولات فاشلة -> 429 قفل 15 دقيقة
+        r_page = self.client.get("/login")
+        tok = re.search(r'name="csrf_token" value="([^"]+)"', r_page.data.decode("utf-8")).group(1)
+        for i in range(4):
+            r = self.client.post("/login", data={"username": "admin", "password": "wrong", "csrf_token": tok})
+            self.assertEqual(r.status_code, 200)
+        r5 = self.client.post("/login", data={"username": "admin", "password": "wrong", "csrf_token": tok})
+        self.assertEqual(r5.status_code, 429)
+        # المحاولة السادسة حتى بكلمة سر صحيحة تظل مقفولة (429)
+        r6 = self.client.post("/login", data={"username": "admin", "password": "Strong_admin_2026!", "csrf_token": tok})
+        self.assertEqual(r6.status_code, 429)
 
 
 if __name__ == "__main__":

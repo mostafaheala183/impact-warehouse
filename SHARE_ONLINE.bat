@@ -1,27 +1,28 @@
 @echo off
 chcp 65001 >nul
-title IMPACT WMS - رابط الوصول السحابي الفوري
+title IMPACT WMS - تحذير أمني قبل النشر الخارجي
 
 echo.
-echo  ╔══════════════════════════════════════════════════════╗
-echo  ║     IMPACT WMS - تشغيل الرابط الخارجي (Cloudflare)   ║
-echo  ║               جاري تشغيل الرابط السريع...            ║
-echo  ╚══════════════════════════════════════════════════════╝
+echo  ==============================================================
+echo   تحذير أمني: تشغيل نفق Cloudflare ينشر النظام على الإنترنت العام!
+echo   تأكد من تغيير جميع كلمات المرور الافتراضية وتعيين SECRET_KEY
+echo  ==============================================================
 echo.
+set /p CONFIRM="اكتب YES بالضبط للتأكيد الصريح على النشر العام (أو اضغط Enter للإلغاء): "
+if /i not "%CONFIRM%"=="YES" (
+    echo [!] تم إلغاء النشر الخارجي بأمان.
+    pause
+    exit /b 1
+)
 
 cd /d "%~dp0"
 
-:: التحقق من وجود cloudflared
 if not exist "cloudflared.exe" (
-    echo [!] جاري تجهيز أداة الاتصال السحابي لأول مرة...
-    curl.exe -L -o "cloudflared.exe" https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe
+    echo [!] أداة cloudflared.exe غير موجودة في المجلد.
+    pause
+    exit /b 1
 )
 
-echo.
-echo [*] جاري تشغيل الرابط الخارجي الآمن...
-echo [*] سيظهر لك رابط ينتهي بـ trycloudflare.com
-echo [*] افتح هذا الرابط من أي موبايل أو كمبيوتر في أي مكان في العالم!
-echo.
-
+echo [*] جاري تشغيل النفق الخارجي...
 cloudflared.exe tunnel --url http://127.0.0.1:5050
 pause

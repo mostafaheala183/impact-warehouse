@@ -15,6 +15,7 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DB = os.environ.get("IMPACT_DB_PATH", os.path.join(BASE_DIR, "impact_warehouse.db"))
 
 VALID_ROLES = ("admin", "manager", "accounts", "storekeeper")
+FORBIDDEN_DEFAULT_PASSWORDS = ("admin123", "manager123", "accounts123", "keeper123")
 
 IN_MOVEMENT_TYPES = ("RECEIVED", "TRANSFERRED", "RETURN_IN")
 OUT_MOVEMENT_TYPES = ("TRANSFER_OUT", "RETURNED", "CONSUMED", "DAMAGED", "LOSS")
@@ -186,6 +187,32 @@ def init_db():
 
 
 # ─── المستخدمين وإدارة الصلاحيات ──────────────────────────────────────────
+
+def find_users_with_default_passwords():
+    """فحص جميع المستخدمين للتأكد من عدم بقاء أي مستخدم على كلمة مرور افتراضية"""
+    con = get_db()
+    rows = con.execute("SELECT id, username, password_hash FROM users").fetchall()
+    con.close()
+    offending = []
+    for r in rows:
+        for default_pw in FORBIDDEN_DEFAULT_PASSWORDS:
+            if check_password_hash(r["password_hash"], default_pw):
+                offending.append(r["username"])
+                break
+    return offending
+
+
+def assert_no_default_passwords():
+    """منع إقلاع النظام إذا كان أي مستخدم لا يزال يستخدم كلمة مرور افتراضية"""
+    offending = find_users_with_default_passwords()
+    if offending:
+        users_list = ", ".join(offending)
+        raise RuntimeError(
+            f"[SECURITY BOOT BLOCK] لا يمكن تشغيل النظام! المستخدمون التاليون ما زالوا على كلمات مرور افتراضية "
+            f"(admin123/manager123/accounts123/keeper123): {users_list}. "
+            f"قم بتغيير كلمات المرور أولاً قبل التشغيل."
+        )
+
 
 def authenticate_user(username, password):
     con = get_db()
