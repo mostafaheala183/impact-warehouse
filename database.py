@@ -1365,7 +1365,8 @@ def get_overhaul_closing_report(warehouse_id: int) -> dict:
 
         # الرصيد المحسوب من مجموع الحركات = خرج + تسويات - رجع - مستهلك - تالف - مفقود
         ledger_bal = round(t_qty + adj_qty - ret_qty - con_qty - dam_qty - los_qty, 6)
-        unret_qty = max(0.0, ledger_bal)
+        # غير المرتجع لا يزيد بالتسويات الموجبة (الفائض ليس فاقداً)
+        unret_qty = max(0.0, round(t_qty + min(0.0, adj_qty) - ret_qty - con_qty - dam_qty - los_qty, 6))
         cur_stock = round(float(r["current_stock_qty"]), 6)
 
         diff_qty = round(cur_stock - ledger_bal, 6)
@@ -1374,7 +1375,9 @@ def get_overhaul_closing_report(warehouse_id: int) -> dict:
         unret_cost = round(unret_qty * mov_unit_cost, 2)
         dam_cost = float(r["damaged_cost"])
         los_cost = float(r["loss_cost"])
-        total_loss_val = round(dam_cost + los_cost + unret_cost, 2)
+        # صافي التسويات السالبة فقط يُحسب كفاقد؛ التسويات الموجبة ليست فاقداً
+        neg_adj_loss = round(abs(min(0.0, adj_cost)), 2)
+        total_loss_val = round(dam_cost + los_cost + unret_cost + neg_adj_loss, 2)
 
         entry = {
             "item_id": r["item_id"],
@@ -1512,9 +1515,11 @@ def get_loss_summary_report(factory=None, date_from=None, date_to=None) -> dict:
             dam_qty = float(ir["damaged_qty"])
             los_qty = float(ir["loss_qty"])
             adj_qty = float(ir["adjustment_qty"])
+            adj_cost = float(ir["adjustment_cost"])
             t_cost = float(ir["transferred_cost"])
             mov_uc = round(t_cost / t_qty, 4) if t_qty > 0 else float(ir["avg_mov_unit_cost"])
-            unret_qty = max(0.0, round(t_qty + adj_qty - ret_qty - con_qty - dam_qty - los_qty, 6))
+            # غير المرتجع لا يزيد بالتسويات الموجبة
+            unret_qty = max(0.0, round(t_qty + min(0.0, adj_qty) - ret_qty - con_qty - dam_qty - los_qty, 6))
             unret_cost = round(unret_qty * mov_uc, 2)
 
             ov["transferred_cost"] = round(ov["transferred_cost"] + float(ir["transferred_cost"]), 2)
@@ -1522,9 +1527,10 @@ def get_loss_summary_report(factory=None, date_from=None, date_to=None) -> dict:
             ov["damaged_cost"] = round(ov["damaged_cost"] + float(ir["damaged_cost"]), 2)
             ov["loss_cost"] = round(ov["loss_cost"] + float(ir["loss_cost"]), 2)
             ov["unreturned_cost"] = round(ov["unreturned_cost"] + unret_cost, 2)
-            ov["adjustment_cost"] = round(ov["adjustment_cost"] + float(ir["adjustment_cost"]), 2)
+            ov["adjustment_cost"] = round(ov["adjustment_cost"] + adj_cost, 2)
 
-        ov["total_loss_value"] = round(ov["damaged_cost"] + ov["loss_cost"] + ov["unreturned_cost"], 2)
+        neg_adj_loss = round(abs(min(0.0, ov["adjustment_cost"])), 2)
+        ov["total_loss_value"] = round(ov["damaged_cost"] + ov["loss_cost"] + ov["unreturned_cost"] + neg_adj_loss, 2)
         by_overhaul.append(ov)
 
         f_name = w["factory"]

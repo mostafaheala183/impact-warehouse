@@ -590,6 +590,39 @@ class ImpactWMSTestCase(unittest.TestCase):
         with self.app.test_request_context("/login", environ_base={"REMOTE_ADDR": "8.8.8.8"}, headers={"X-Forwarded-For": "1.1.1.1"}):
             self.assertEqual(self.app_mod.get_client_ip(), "8.8.8.8")
 
+    # ── 3.5ب.5 الفاقد يشمل التسويات السالبة فقط والتسويات الموجبة مش فاقد ──
+    def test_item35b_5_loss_includes_negative_adjustments_only(self):
+        self.db.add_item("LS-001", "صاروخ اختبار", "قطعة", 1000.0, "TLS", 2, "A-1", "عام")
+        self.db.add_to_main_stock(1, 50, "PO-1", user_id=1, reason="توريد")
+        w_neg = self.db.create_site_warehouse("مصنع عجز", "2026-12-01")
+        w_pos = self.db.create_site_warehouse("مصنع فائض", "2026-12-02")
+
+        # 1) خرج 10 بـ 1000، تسوية ناقص 6 (الفعلي 4)، ورجع 4 سليم -> الفاقد الكلي = 6000 (صافي التسوية السالبة)
+        self.db.transfer(w_neg, 1, 10, 1000.0, user_id=1, reason="تجهيز")
+        self.db.adjust_stock(w_neg, 1, 4, reason="عجز جرد 6 قطع", user_id=1)
+        self.db.record_movement(w_neg, 1, "RETURNED", 4, 1000.0, user_id=1, reason="إرجاع الباقي")
+
+        rep_neg = self.db.get_overhaul_closing_report(w_neg)
+        self.assertEqual(rep_neg["totals"]["adjustment_cost"], -6000.0)
+        self.assertEqual(rep_neg["totals"]["total_loss_value"], 6000.0)
+        self.assertTrue(rep_neg["reconciliation"]["is_matched"])
+
+        loss_neg = self.db.get_loss_summary_report(factory="مصنع عجز")
+        self.assertEqual(loss_neg["grand_totals"]["adjustment_cost"], -6000.0)
+        self.assertEqual(loss_neg["grand_totals"]["total_loss_value"], 6000.0)
+
+        # 2) خرج 10 بـ 1000، تسوية موجبة +3 (الفعلي 13) -> الفاقد لا يزيد عن 10000 (التسوية الموجبة مش فاقد)
+        self.db.transfer(w_pos, 1, 10, 1000.0, user_id=1, reason="تجهيز")
+        self.db.adjust_stock(w_pos, 1, 13, reason="فائض جرد 3 قطع", user_id=1)
+
+        rep_pos = self.db.get_overhaul_closing_report(w_pos)
+        self.assertEqual(rep_pos["totals"]["adjustment_cost"], 3000.0)
+        self.assertEqual(rep_pos["totals"]["total_loss_value"], 10000.0)
+        self.assertTrue(rep_pos["reconciliation"]["is_matched"])
+
+        loss_pos = self.db.get_loss_summary_report(factory="مصنع فائض")
+        self.assertEqual(loss_pos["grand_totals"]["total_loss_value"], 10000.0)
+
 
 if __name__ == "__main__":
     unittest.main()
