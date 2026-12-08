@@ -245,7 +245,7 @@ def assert_no_default_passwords():
 # ─── قفل الدخول المخزن في الداتابيز (مشترك بين كل workers) ───────────────────
 
 LOGIN_USER_MAX_ATTEMPTS = 5
-LOGIN_IP_MAX_ATTEMPTS = 25
+LOGIN_IP_MAX_ATTEMPTS = 50
 LOGIN_LOCKOUT_SECONDS = 15 * 60
 
 
@@ -313,13 +313,13 @@ def record_login_failure(ip: str, username: str) -> int:
 
 
 def clear_login_failures(ip: str, username: str):
-    """مسح عداد الفشل للمستخدم+IP بعد نجاح تسجيل الدخول"""
+    """مسح عداد الفشل للمستخدم+IP وكذلك عداد الـ IP بعد أي دخول ناجح"""
     clean_ip = (ip or "unknown").strip()
     clean_user = (username or "").strip().lower()
-    if not clean_user:
-        return
     con = get_db()
-    con.execute("DELETE FROM login_attempts WHERE attempt_key=?", (f"user:{clean_ip}:{clean_user}",))
+    if clean_user:
+        con.execute("DELETE FROM login_attempts WHERE attempt_key=?", (f"user:{clean_ip}:{clean_user}",))
+    con.execute("DELETE FROM login_attempts WHERE attempt_key=?", (f"ip:{clean_ip}",))
     con.commit()
     con.close()
 

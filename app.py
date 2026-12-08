@@ -61,16 +61,24 @@ if os.environ.get("IMPACT_SKIP_BOOT_CHECKS") != "1":
 def get_client_ip():
     """
     استخراج IP العميل الحقيقي:
-    يقرأ X-Forwarded-For / X-Real-IP فقط إذا كان الطلب قادماً من بروكسي موثوق (TRUSTED_PROXIES)،
-    وإلا يستخدم request.remote_addr مباشرة لمنع التزوير.
+    إذا كان الطلب قادماً من بروكسي موثوق (TRUSTED_PROXIES):
+      - يأخذ CF-Connecting-IP إن وُجد (Cloudflare)
+      - وإلا يأخذ آخر IP في X-Forwarded-For (وليس الأول لمنع التزوير)
+      - وإلا X-Real-IP
+    وإلا يستخدم request.remote_addr مباشرة.
     """
     remote = (request.remote_addr or "unknown").strip()
     trusted_raw = os.environ.get("TRUSTED_PROXIES", "127.0.0.1,::1")
     trusted = {p.strip() for p in trusted_raw.split(",") if p.strip()}
     if remote in trusted:
+        cf_ip = (request.headers.get("CF-Connecting-IP") or "").strip()
+        if cf_ip:
+            return cf_ip
         xff = (request.headers.get("X-Forwarded-For") or "").strip()
         if xff:
-            return xff.split(",")[0].strip()
+            parts = [p.strip() for p in xff.split(",") if p.strip()]
+            if parts:
+                return parts[-1]
         xri = (request.headers.get("X-Real-IP") or "").strip()
         if xri:
             return xri

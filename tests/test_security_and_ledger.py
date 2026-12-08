@@ -666,6 +666,44 @@ class ImpactWMSTestCase(unittest.TestCase):
         self.assertEqual(self.client.get(f"/voucher/{tr_b['movement_id']}").status_code, 403)
         self.assertEqual(self.client.get(f"/voucher/{rec_mid}").status_code, 403)
 
+    # ── 3.5ج.2 آخر IP في X-Forwarded-For / CF-Connecting-IP + تصفير عداد IP + حد أعلى ──
+    def test_item35c_2_last_xff_cf_ip_and_ip_counter_reset(self):
+        # آخر IP في X-Forwarded-For (وليس الأول المزور)
+        with self.app.test_request_context(
+            "/login", environ_base={"REMOTE_ADDR": "127.0.0.1"},
+            headers={"X-Forwarded-For": "1.1.1.1, 2.2.2.2, 198.51.100.7"}
+        ):
+            self.assertEqual(self.app_mod.get_client_ip(), "198.51.100.7")
+
+        # CF-Connecting-IP له الأولوية عند البروكسي الموثوق
+        with self.app.test_request_context(
+            "/login", environ_base={"REMOTE_ADDR": "127.0.0.1"},
+            headers={"CF-Connecting-IP": "203.0.113.9", "X-Forwarded-For": "1.1.1.1"}
+        ):
+            self.assertEqual(self.app_mod.get_client_ip(), "203.0.113.9")
+
+        # حد المكتب أعلى (>= 50) وتصفير عداد الـ IP بعد أي دخول ناجح
+        self.assertGreaterEqual(self.db.LOGIN_IP_MAX_ATTEMPTS, 50)
+        self.db.update_user_password(2, "StrongManager#2026", must_change_password=0)
+        self.db.record_login_failure("198.51.100.7", "admin")
+        self.db.record_login_failure("198.51.100.7", "admin")
+
+        con = self.db.get_db()
+        ip_row_before = con.execute("SELECT fail_count FROM login_attempts WHERE attempt_key='ip:198.51.100.7'").fetchone()
+        self.assertEqual(ip_row_before["fail_count"], 2)
+
+        r_page = self.client.get("/login")
+        tok = re.search(r'name="csrf_token" value="([^"]+)"', r_page.data.decode("utf-8")).group(1)
+        r_ok = self.client.post(
+            "/login",
+            data={"username": "manager", "password": "StrongManager#2026", "csrf_token": tok},
+            headers={"X-Forwarded-For": "9.9.9.9, 198.51.100.7"}
+        )
+        self.assertEqual(r_ok.status_code, 302)
+        ip_row_after = con.execute("SELECT fail_count FROM login_attempts WHERE attempt_key='ip:198.51.100.7'").fetchone()
+        con.close()
+        self.assertIsNone(ip_row_after)
+
 
 if __name__ == "__main__":
     unittest.main()
