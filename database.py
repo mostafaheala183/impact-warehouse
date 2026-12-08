@@ -147,6 +147,7 @@ def init_db():
         CREATE TABLE IF NOT EXISTS login_attempts (
             attempt_key  TEXT PRIMARY KEY,
             fail_count   INTEGER NOT NULL DEFAULT 0,
+            window_start REAL    NOT NULL DEFAULT 0,
             locked_until REAL    NOT NULL DEFAULT 0,
             updated_at   TEXT    NOT NULL
         );
@@ -221,6 +222,7 @@ def init_db():
         ("movements", "voided_at", "TEXT"),
         ("movements", "is_backfill", "INTEGER NOT NULL DEFAULT 0"),
         ("movements", "approved_by", "INTEGER"),
+        ("login_attempts", "window_start", "REAL NOT NULL DEFAULT 0"),
     ]
     for tbl, col, definition in migrations:
         try:
@@ -290,6 +292,7 @@ def assert_no_default_passwords():
 # ─── قفل الدخول المخزن في الداتابيز (مشترك بين كل workers) ───────────────────
 
 LOGIN_USER_MAX_ATTEMPTS = 5
+LOGIN_USERNAME_GLOBAL_MAX_ATTEMPTS = 20
 LOGIN_IP_MAX_ATTEMPTS = 50
 LOGIN_LOCKOUT_SECONDS = 15 * 60
 
@@ -300,6 +303,7 @@ def _login_keys(ip: str, username: str):
     keys = []
     if clean_user:
         keys.append((f"user:{clean_ip}:{clean_user}", LOGIN_USER_MAX_ATTEMPTS))
+        keys.append((f"user_global:{clean_user}", LOGIN_USERNAME_GLOBAL_MAX_ATTEMPTS))
     keys.append((f"ip:{clean_ip}", LOGIN_IP_MAX_ATTEMPTS))
     return keys
 
@@ -318,22 +322,29 @@ def check_login_lockout(ip: str, username: str) -> int:
 
 
 def record_login_failure(ip: str, username: str) -> int:
-    """تسجيل محاولة دخول فاشلة في SQLite لكل من (username+IP) بحد 5 وللـ IP بحد أعلى 25"""
+    """تسجيل محاولة دخول فاشلة في SQLite على 3 عدادات: (username+IP=5)، (username من أي IP=20 في 15د)، (IP=50)"""
     now = time.time()
     now_iso = cairo_now_iso()
     con = get_db()
     cur = con.cursor()
     remaining = 0
     for key, max_attempts in _login_keys(ip, username):
-        row = cur.execute("SELECT fail_count, locked_until FROM login_attempts WHERE attempt_key=?", (key,)).fetchone()
+        row = cur.execute(
+            "SELECT fail_count, window_start, locked_until FROM login_attempts WHERE attempt_key=?",
+            (key,)
+        ).fetchone()
         if row:
             count = row["fail_count"]
+            win_start = row["window_start"] or now
             locked_until = row["locked_until"]
-            if locked_until <= now and count >= max_attempts:
+            # إعادة تصفير النافذة إذا انتهت الـ 15 دقيقة بدون قفل نشط
+            if locked_until <= now and (count >= max_attempts or (now - win_start) > LOGIN_LOCKOUT_SECONDS):
                 count = 0
+                win_start = now
                 locked_until = 0.0
         else:
             count = 0
+            win_start = now
             locked_until = 0.0
 
         count += 1
@@ -343,14 +354,15 @@ def record_login_failure(ip: str, username: str) -> int:
 
         cur.execute(
             """
-            INSERT INTO login_attempts (attempt_key, fail_count, locked_until, updated_at)
-            VALUES (?,?,?,?)
+            INSERT INTO login_attempts (attempt_key, fail_count, window_start, locked_until, updated_at)
+            VALUES (?,?,?,?,?)
             ON CONFLICT(attempt_key) DO UPDATE SET
                 fail_count=excluded.fail_count,
+                window_start=excluded.window_start,
                 locked_until=excluded.locked_until,
                 updated_at=excluded.updated_at
             """,
-            (key, count, locked_until, now_iso)
+            (key, count, win_start, locked_until, now_iso)
         )
     con.commit()
     con.close()
@@ -358,12 +370,13 @@ def record_login_failure(ip: str, username: str) -> int:
 
 
 def clear_login_failures(ip: str, username: str):
-    """مسح عداد الفشل للمستخدم+IP وكذلك عداد الـ IP بعد أي دخول ناجح"""
+    """تصفير العدادات الثلاثة (username+IP، username العالمي، IP) بعد أي دخول ناجح"""
     clean_ip = (ip or "unknown").strip()
     clean_user = (username or "").strip().lower()
     con = get_db()
     if clean_user:
         con.execute("DELETE FROM login_attempts WHERE attempt_key=?", (f"user:{clean_ip}:{clean_user}",))
+        con.execute("DELETE FROM login_attempts WHERE attempt_key=?", (f"user_global:{clean_user}",))
     con.execute("DELETE FROM login_attempts WHERE attempt_key=?", (f"ip:{clean_ip}",))
     con.commit()
     con.close()

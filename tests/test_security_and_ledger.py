@@ -981,6 +981,52 @@ class ImpactWMSTestCase(unittest.TestCase):
         self.assertEqual(r.status_code, 200)
         self.assertIn("1,100.00", r.data.decode("utf-8"))
 
+    # ── المرحلة 4 (7): قفل username من أي IP بعد 20 فشل + تصفير العدادات الثلاثة ──
+    def test_phase4_item7_global_username_lockout_across_rotating_ips(self):
+        self.db.update_user_password(1, "StrongAdmin#2026", must_change_password=0)
+        self.db.update_user_password(2, "StrongManager#2026", must_change_password=0)
+
+        r_page = self.client.get("/login")
+        tok = re.search(r'name="csrf_token" value="([^"]+)"', r_page.data.decode("utf-8")).group(1)
+
+        # 20 محاولة فاشلة لـ admin من 20 IP مختلف -> تغيير الـ IP لا يتجاوز القفل!
+        for i in range(1, 20):
+            r = self.client.post(
+                "/login",
+                data={"username": "admin", "password": "wrong", "csrf_token": tok},
+                headers={"X-Forwarded-For": f"10.10.0.{i}"}
+            )
+            self.assertEqual(r.status_code, 200)
+
+        r20 = self.client.post(
+            "/login",
+            data={"username": "admin", "password": "wrong", "csrf_token": tok},
+            headers={"X-Forwarded-For": "10.10.0.20"}
+        )
+        self.assertEqual(r20.status_code, 429)
+
+        # محاولة 21 من IP جديد تماماً حتى بباسورد صحيح تظل مقفولة (429)
+        r21 = self.client.post(
+            "/login",
+            data={"username": "admin", "password": "StrongAdmin#2026", "csrf_token": tok},
+            headers={"X-Forwarded-For": "10.10.0.99"}
+        )
+        self.assertEqual(r21.status_code, 429)
+
+        # التحقق أن أي دخول ناجح يصفر العدادات الثلاثة (user+IP, user_global, ip)
+        self.db.record_login_failure("10.20.0.1", "manager")
+        self.db.record_login_failure("10.20.0.1", "manager")
+        r_ok = self.client.post(
+            "/login",
+            data={"username": "manager", "password": "StrongManager#2026", "csrf_token": tok},
+            headers={"X-Forwarded-For": "10.20.0.1"}
+        )
+        self.assertEqual(r_ok.status_code, 302)
+        con = self.db.get_db()
+        for k in ("user:10.20.0.1:manager", "user_global:manager", "ip:10.20.0.1"):
+            self.assertIsNone(con.execute("SELECT 1 FROM login_attempts WHERE attempt_key=?", (k,)).fetchone())
+        con.close()
+
 
 if __name__ == "__main__":
     unittest.main()
