@@ -282,6 +282,41 @@ class ImpactWMSTestCase(unittest.TestCase):
         con.close()
         self.assertEqual(bf_count, 2)
 
+    # ── 3.5.2 قفل أمين المخزن على مخزنه + رفض الرئيسي/المقفول/بدون سبب + التسويات في تقرير الفاقد ──
+    def test_item2_storekeeper_lock_and_adjustments(self):
+        self.db.add_item("ADJ-001", "مفتاح ربط", "قطعة", 200.0, "TLS", 2, "A-1", "عام")
+        self.db.add_to_main_stock(1, 50, "PO-1", user_id=1)
+        w1 = self.db.create_site_warehouse("مصنع 1", "2026-12-01")
+        w2 = self.db.create_site_warehouse("مصنع 2", "2026-12-02")
+        self.db.transfer(w1, 1, 10, 200.0, user_id=1)
+
+        # ربط أمين المخزن بالمخزن w1 فقط
+        self.db.add_user("sk1", "StrongPass!1", "أمين موقع 1", "storekeeper", must_change_password=0, assigned_warehouse_id=w1)
+        sk_user = self.db.authenticate_user("sk1", "StrongPass!1")
+        tok = self._login_as("storekeeper", username="sk1", user_id=sk_user["id"])
+
+        # ممنوع الوصول للرئيسي (wid=1) أو مخزن غير معيّن (w2)
+        self.assertEqual(self.client.get("/storekeeper?wid=1").status_code, 403)
+        self.assertEqual(self.client.get(f"/storekeeper?wid={w2}").status_code, 403)
+        self.assertEqual(self.client.get(f"/storekeeper?wid={w1}").status_code, 200)
+
+        # adjust_stock ترفض الرئيسي وترفض بدون سبب وترفض المقفول
+        self.assertFalse(self.db.adjust_stock(1, 1, 45, reason="سبب")["ok"])
+        self.assertFalse(self.db.adjust_stock(w1, 1, 8, reason="")["ok"])
+
+        # تسوية صحيحة على w1 (-2 قطعة = -400 ج.م)
+        adj = self.db.adjust_stock(w1, 1, 8, reason="عجز جرد فعلي", user_id=sk_user["id"])
+        self.assertTrue(adj["ok"])
+
+        # التسوية تظهر كبند منفصل في تقرير الفاقد
+        loss_rep = self.db.get_loss_summary_report()
+        self.assertEqual(loss_rep["grand_totals"]["adjustment_cost"], -400.0)
+
+        # بعد إقفال w1 ترفض adjust_stock
+        self.db.set_warehouse_status(w1, "CLOSING", user_id=1)
+        self.db.set_warehouse_status(w1, "CLOSED", user_id=1)
+        self.assertFalse(self.db.adjust_stock(w1, 1, 7, reason="محاولة بعد الإقفال")["ok"])
+
 
 if __name__ == "__main__":
     unittest.main()

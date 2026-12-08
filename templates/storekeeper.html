@@ -11,8 +11,8 @@
         <label class="fw-bold text-muted small text-nowrap">المستودع محل الجرد:</label>
         <select name="wid" class="form-select form-select-sm" onchange="this.form.submit()">
           {% for w in warehouses %}
-          <option value="{{ w.id }}" {% if selected_wh.id == w.id %}selected{% endif %}>
-            {{ w.name }} {% if w.is_main %}(المستودع الرئيسي){% endif %}
+          <option value="{{ w.id }}" {% if selected_wh and selected_wh.id == w.id %}selected{% endif %}>
+            {{ w.name }}
           </option>
           {% endfor %}
         </select>
@@ -22,11 +22,6 @@
         <button class="btn btn-sm btn-primary" data-bs-toggle="modal" data-bs-target="#addItemModal">
           <i class="bi bi-plus-circle me-1"></i>إضافة صنف جديد
         </button>
-        {% if selected_wh.is_main %}
-        <button class="btn btn-sm btn-success" data-bs-toggle="modal" data-bs-target="#receiveModal">
-          <i class="bi bi-box-arrow-in-down me-1"></i>استلام بضاعة جديدة
-        </button>
-        {% endif %}
       </div>
     </div>
   </div>
@@ -51,7 +46,7 @@
 <div class="card border-0 shadow-sm">
   <div class="section-header">
     <i class="bi bi-boxes accent"></i>
-    <strong>كشف جرد الأصناف: {{ selected_wh.name }}</strong>
+    <strong>كشف جرد الأصناف: {{ selected_wh.name if selected_wh else 'لا يوجد مخزن فرعي معيّن بعد' }}</strong>
     <span class="badge bg-warning text-dark ms-auto">عدد الأصناف: {{ stock|length }}</span>
   </div>
   <div class="card-body p-0">
@@ -144,7 +139,7 @@
   <div class="modal-dialog">
     <form method="POST" action="{{ url_for('storekeeper_adjust') }}" class="modal-content">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
-      <input type="hidden" name="warehouse_id" value="{{ selected_wh.id }}"/>
+      <input type="hidden" name="warehouse_id" value="{{ selected_wh.id if selected_wh else '' }}"/>
       <input type="hidden" name="item_id" id="adjItemId"/>
       <div class="modal-header bg-warning text-dark">
         <h5 class="modal-title fw-bold"><i class="bi bi-sliders me-2"></i>تسوية جردية لصنف: <span id="adjItemName"></span></h5>
@@ -167,8 +162,8 @@
           <input type="text" name="ref_no" class="form-control" value="AUDIT-{{ now[:10] }}"/>
         </div>
         <div class="mb-0">
-          <label class="form-label fw-bold">سبب التسوية / ملاحظات:</label>
-          <textarea name="note" class="form-control" rows="2" placeholder="مثال: مطابقة الجرد السنوي، عجز جردي، فائض غير مقيد..."></textarea>
+          <label class="form-label fw-bold">سبب التسوية (إجباري) *</label>
+          <textarea name="reason" class="form-control" rows="2" required placeholder="مثال: مطابقة الجرد، عجز جردي، فائض غير مقيد..."></textarea>
         </div>
       </div>
       <div class="modal-footer">

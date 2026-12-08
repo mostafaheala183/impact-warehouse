@@ -256,11 +256,13 @@ def admin_add_user():
     password = request.form.get("password", "")
     full_name = request.form.get("full_name", "").strip()
     role = request.form.get("role", "storekeeper")
+    assigned_wid_raw = request.form.get("assigned_warehouse_id", "").strip()
+    assigned_wid = int(assigned_wid_raw) if assigned_wid_raw.isdigit() else None
     if not username or not password or not full_name:
         flash("جميع حقول المستخدم مطلوبة.", "danger")
         return redirect(url_for("admin_dashboard"))
     try:
-        db.add_user(username, password, full_name, role, must_change_password=1)
+        db.add_user(username, password, full_name, role, must_change_password=1, assigned_warehouse_id=assigned_wid)
         flash(f"✅ تم إنشاء المستخدم '{full_name}' بنجاح (سيُطلب منه تغيير كلمة السر أول دخول).", "success")
     except Exception as e:
         flash(f"خطأ أثناء إنشاء المستخدم: {e}", "danger")
@@ -327,15 +329,46 @@ def print_executive_report():
 # 3. شاشة مسؤول المخزن (الجرد الشامل، التعديلات، الاستلام والتسويات)
 # ═══════════════════════════════════════════════════════════════════════════════
 
+def _validate_storekeeper_warehouse(wid: int):
+    """التحقق من أن المستودع فرعي ومسموح به لأمين المخزن (المستودع الرئيسي ممنوع تماماً)"""
+    wh = db.get_warehouse(wid)
+    if not wh or wh["is_main"] or wid == 1:
+        abort(403, description="غير مسموح لأمين المخزن بالوصول إلى المستودع الرئيسي أو تسويته.")
+    if session.get("role") == "storekeeper":
+        user = db.get_user_by_id(session.get("user_id"))
+        assigned = user.get("assigned_warehouse_id") if user else None
+        if assigned is not None and int(assigned) != int(wid):
+            abort(403, description="هذا المخزن غير مصرح لك بالعمل عليه. يمكنك الوصول لمخزنك المعيّن فقط.")
+    return wh
+
+
 @app.route("/storekeeper")
 @login_required(roles=["admin", "storekeeper"])
 def storekeeper_dashboard():
-    wid = request.args.get("wid", "1")
-    wid = int(wid) if wid.isdigit() else 1
-    selected_wh = db.get_warehouse(wid) or db.get_warehouse(1)
+    site_warehouses = db.get_warehouses("SITE")
+    user = db.get_user_by_id(session.get("user_id"))
+    assigned_wid = user.get("assigned_warehouse_id") if user else None
 
-    stock = [dict(r) for r in db.get_stock(selected_wh["id"])]
-    warehouses = db.get_warehouses()
+    wid_arg = request.args.get("wid", "").strip()
+    if wid_arg:
+        if not wid_arg.isdigit():
+            abort(400, description="معرف المستودع غير صالح.")
+        wid = int(wid_arg)
+        selected_wh = _validate_storekeeper_warehouse(wid)
+    else:
+        if session.get("role") == "storekeeper" and assigned_wid:
+            selected_wh = _validate_storekeeper_warehouse(int(assigned_wid))
+        elif site_warehouses:
+            selected_wh = site_warehouses[0]
+        else:
+            selected_wh = None
+
+    if session.get("role") == "storekeeper" and assigned_wid:
+        allowed_warehouses = [w for w in site_warehouses if w["id"] == int(assigned_wid)]
+    else:
+        allowed_warehouses = site_warehouses
+
+    stock = [dict(r) for r in db.get_stock(selected_wh["id"])] if selected_wh else []
     items = [dict(r) for r in db.get_items()]
     alerts = db.get_low_stock_alerts()
 
@@ -348,7 +381,7 @@ def storekeeper_dashboard():
         "storekeeper.html",
         selected_wh=selected_wh,
         stock=stock,
-        warehouses=warehouses,
+        warehouses=allowed_warehouses,
         items=items,
         alerts=alerts
     )
@@ -358,14 +391,20 @@ def storekeeper_dashboard():
 @login_required(roles=["admin", "storekeeper"])
 def storekeeper_adjust():
     warehouse_id = int(request.form.get("warehouse_id"))
+    _validate_storekeeper_warehouse(warehouse_id)
+
     item_id = int(request.form.get("item_id"))
     actual_qty = float(request.form.get("actual_qty", 0))
-    note = request.form.get("note", "تسوية جردية")
-    ref_no = request.form.get("ref_no", "AUDIT-" + datetime.now().strftime("%Y%m%d"))
+    reason = (request.form.get("reason") or request.form.get("note") or "").strip()
+    ref_no = request.form.get("ref_no", "AUDIT-" + db.cairo_now().strftime("%Y%m%d"))
+
+    if not reason:
+        flash("❌ سبب التسوية إجباري ولا يمكن تركه فارغاً.", "danger")
+        return redirect(url_for("storekeeper_dashboard", wid=warehouse_id))
 
     res = db.adjust_stock(
-        warehouse_id, item_id, actual_qty, note, ref_no,
-        user_id=session.get("user_id"), reason=note
+        warehouse_id, item_id, actual_qty, note=reason, ref_no=ref_no,
+        user_id=session.get("user_id"), reason=reason
     )
     if res["ok"]:
         flash(f"✅ {res['msg']}", "success")

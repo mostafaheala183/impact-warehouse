@@ -117,13 +117,15 @@ def init_db():
         );
 
         CREATE TABLE IF NOT EXISTS users (
-            id                   INTEGER PRIMARY KEY AUTOINCREMENT,
-            username             TEXT UNIQUE NOT NULL,
-            password_hash        TEXT NOT NULL,
-            full_name            TEXT NOT NULL,
-            role                 TEXT NOT NULL,  -- 'admin' | 'manager' | 'accounts' | 'storekeeper'
-            must_change_password INTEGER NOT NULL DEFAULT 0,
-            created_at           TEXT NOT NULL DEFAULT (datetime('now'))
+            id                    INTEGER PRIMARY KEY AUTOINCREMENT,
+            username              TEXT UNIQUE NOT NULL,
+            password_hash         TEXT NOT NULL,
+            full_name             TEXT NOT NULL,
+            role                  TEXT NOT NULL,  -- 'admin' | 'manager' | 'accounts' | 'storekeeper'
+            assigned_warehouse_id INTEGER,
+            must_change_password  INTEGER NOT NULL DEFAULT 0,
+            created_at            TEXT NOT NULL DEFAULT (datetime('now')),
+            FOREIGN KEY (assigned_warehouse_id) REFERENCES warehouses(id)
         );
     """)
 
@@ -137,6 +139,7 @@ def init_db():
         ("items", "voided_by", "INTEGER"),
         ("items", "voided_at", "TEXT"),
         ("users", "must_change_password", "INTEGER NOT NULL DEFAULT 0"),
+        ("users", "assigned_warehouse_id", "INTEGER"),
         ("warehouses", "status", "TEXT NOT NULL DEFAULT 'OPEN'"),
         ("warehouses", "closed_at", "TEXT"),
         ("warehouses", "closed_by", "INTEGER"),
@@ -202,20 +205,38 @@ def get_user_by_id(uid):
 
 def get_all_users():
     con = get_db()
-    users = con.execute("SELECT id, username, full_name, role, must_change_password, created_at FROM users ORDER BY id").fetchall()
+    users = con.execute("""
+        SELECT u.id, u.username, u.full_name, u.role, u.assigned_warehouse_id,
+               u.must_change_password, u.created_at,
+               COALESCE(w.name, '') AS assigned_warehouse_name
+        FROM users u
+        LEFT JOIN warehouses w ON w.id = u.assigned_warehouse_id
+        ORDER BY u.id
+    """).fetchall()
     con.close()
     return [dict(u) for u in users]
 
 
-def add_user(username, password, full_name, role, must_change_password=1):
+def add_user(username, password, full_name, role, must_change_password=1, assigned_warehouse_id=None):
     if role not in VALID_ROLES:
         raise ValueError(f"دور غير صالح: {role}")
+    if assigned_warehouse_id is not None and int(assigned_warehouse_id) == 1:
+        raise ValueError("لا يمكن ربط أمين المخزن بالمستودع الرئيسي.")
     con = get_db()
     p_hash = generate_password_hash(password)
     con.execute(
-        "INSERT INTO users (username, password_hash, full_name, role, must_change_password) VALUES (?,?,?,?,?)",
-        (username, p_hash, full_name, role, int(bool(must_change_password)))
+        "INSERT INTO users (username, password_hash, full_name, role, must_change_password, assigned_warehouse_id) VALUES (?,?,?,?,?,?)",
+        (username, p_hash, full_name, role, int(bool(must_change_password)), assigned_warehouse_id)
     )
+    con.commit()
+    con.close()
+
+
+def assign_user_warehouse(uid, warehouse_id):
+    if warehouse_id is not None and int(warehouse_id) == 1:
+        raise ValueError("لا يمكن ربط أمين المخزن بالمستودع الرئيسي.")
+    con = get_db()
+    con.execute("UPDATE users SET assigned_warehouse_id=? WHERE id=?", (warehouse_id, uid))
     con.commit()
     con.close()
 
@@ -605,13 +626,30 @@ def get_low_stock_alerts():
     return [dict(r) for r in rows]
 
 
-def adjust_stock(warehouse_id, item_id, actual_qty, note="تسوية جردية", ref_no="", user_id=None, reason=""):
+def adjust_stock(warehouse_id, item_id, actual_qty, note="", ref_no="", user_id=None, reason=""):
     """
-    تسوية جردية: أمين المخزن يعدل الكمية لتطابق الجرد الفعلي،
-    ويتم تسجيل الفارق كحركة تسوية ADJUSTMENT
+    تسوية جردية على مخزن فرعي مفتوح فقط:
+      - ممنوع على المستودع الرئيسي (wid=1 / is_main=1)
+      - ممنوع على المستودع المقفول (CLOSED)
+      - السبب إجباري بدون أي قيمة افتراضية
     """
+    reason_text = (reason or note or "").strip()
+    if not reason_text:
+        return {"ok": False, "msg": "سبب التسوية إجباري ولا يمكن تركه فارغاً."}
+
     con = get_db()
     cur = con.cursor()
+
+    wh = cur.execute("SELECT * FROM warehouses WHERE id=?", (warehouse_id,)).fetchone()
+    if not wh:
+        con.close()
+        return {"ok": False, "msg": "المستودع غير موجود."}
+    if wh["is_main"] or warehouse_id == 1:
+        con.close()
+        return {"ok": False, "msg": "ممنوع إجراء تسوية جردية على المستودع الرئيسي (IMPACT HQ)."}
+    if wh["status"] == "CLOSED":
+        con.close()
+        return {"ok": False, "msg": "المستودع مقفول (CLOSED) ولا يمكن إجراء تسوية جردية عليه."}
 
     cur.execute("SELECT qty FROM stock WHERE warehouse_id=? AND item_id=?", (warehouse_id, item_id))
     row = cur.fetchone()
@@ -626,7 +664,6 @@ def adjust_stock(warehouse_id, item_id, actual_qty, note="تسوية جردية"
     item_cost = cur.fetchone()[0]
 
     diff_cost = diff * item_cost
-    reason_text = (reason or note or "تسوية جردية").strip()
     note_full = f"{reason_text} (فارق الجرد: {diff:+.2f})"
     doc_no = _generate_doc_no("ADJ")
     direction = "IN" if diff >= 0 else "OUT"
@@ -1131,6 +1168,7 @@ def get_loss_summary_report(factory=None, date_from=None, date_to=None) -> dict:
         "damaged_cost": 0.0,
         "loss_cost": 0.0,
         "unreturned_cost": 0.0,
+        "adjustment_cost": 0.0,
         "total_loss_value": 0.0,
     }
 
@@ -1146,7 +1184,9 @@ def get_loss_summary_report(factory=None, date_from=None, date_to=None) -> dict:
                 COALESCE(SUM(CASE WHEN m.type='DAMAGED' THEN m.qty ELSE 0 END), 0) AS damaged_qty,
                 COALESCE(SUM(CASE WHEN m.type='DAMAGED' THEN m.cost ELSE 0 END), 0) AS damaged_cost,
                 COALESCE(SUM(CASE WHEN m.type='LOSS' THEN m.qty ELSE 0 END), 0) AS loss_qty,
-                COALESCE(SUM(CASE WHEN m.type='LOSS' THEN m.cost ELSE 0 END), 0) AS loss_cost
+                COALESCE(SUM(CASE WHEN m.type='LOSS' THEN m.cost ELSE 0 END), 0) AS loss_cost,
+                COALESCE(SUM(CASE WHEN m.type='ADJUSTMENT' THEN m.qty ELSE 0 END), 0) AS adjustment_qty,
+                COALESCE(SUM(CASE WHEN m.type='ADJUSTMENT' THEN m.cost ELSE 0 END), 0) AS adjustment_cost
             FROM movements m
             JOIN items i ON i.id = m.item_id
             WHERE m.warehouse_id = ? AND m.is_void = 0
@@ -1175,6 +1215,7 @@ def get_loss_summary_report(factory=None, date_from=None, date_to=None) -> dict:
             "damaged_cost": 0.0,
             "loss_cost": 0.0,
             "unreturned_cost": 0.0,
+            "adjustment_cost": 0.0,
             "total_loss_value": 0.0,
         }
         for ir in item_rows:
@@ -1183,7 +1224,8 @@ def get_loss_summary_report(factory=None, date_from=None, date_to=None) -> dict:
             con_qty = float(ir["consumed_qty"])
             dam_qty = float(ir["damaged_qty"])
             los_qty = float(ir["loss_qty"])
-            unret_qty = max(0.0, round(t_qty - ret_qty - con_qty - dam_qty - los_qty, 6))
+            adj_qty = float(ir["adjustment_qty"])
+            unret_qty = max(0.0, round(t_qty + adj_qty - ret_qty - con_qty - dam_qty - los_qty, 6))
             unret_cost = round(unret_qty * float(ir["unit_cost"]), 2)
 
             ov["transferred_cost"] = round(ov["transferred_cost"] + float(ir["transferred_cost"]), 2)
@@ -1191,6 +1233,7 @@ def get_loss_summary_report(factory=None, date_from=None, date_to=None) -> dict:
             ov["damaged_cost"] = round(ov["damaged_cost"] + float(ir["damaged_cost"]), 2)
             ov["loss_cost"] = round(ov["loss_cost"] + float(ir["loss_cost"]), 2)
             ov["unreturned_cost"] = round(ov["unreturned_cost"] + unret_cost, 2)
+            ov["adjustment_cost"] = round(ov["adjustment_cost"] + float(ir["adjustment_cost"]), 2)
 
         ov["total_loss_value"] = round(ov["damaged_cost"] + ov["loss_cost"] + ov["unreturned_cost"], 2)
         by_overhaul.append(ov)
@@ -1205,6 +1248,7 @@ def get_loss_summary_report(factory=None, date_from=None, date_to=None) -> dict:
                 "damaged_cost": 0.0,
                 "loss_cost": 0.0,
                 "unreturned_cost": 0.0,
+                "adjustment_cost": 0.0,
                 "total_loss_value": 0.0,
             }
         fm = factory_map[f_name]

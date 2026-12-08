@@ -203,6 +203,15 @@
             <option value="admin">👑 مدير عام / أدمن (كل الصلاحيات + إدارة المستخدمين)</option>
           </select>
         </div>
+        <div class="mb-3">
+          <label class="form-label fw-bold">المخزن الفرعي المعيّن (لأمين المخزن)</label>
+          <select name="assigned_warehouse_id" class="form-select">
+            <option value="">– غير محدد (كل المواقع الفرعية) –</option>
+            {% for w in warehouses if not w.is_main %}
+            <option value="{{ w.id }}">{{ w.name }}</option>
+            {% endfor %}
+          </select>
+        </div>
       </div>
       <div class="modal-footer">
         <button class="btn btn-secondary" data-bs-dismiss="modal">إلغاء</button>
